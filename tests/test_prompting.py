@@ -93,6 +93,17 @@ class PersonaPromptTests(unittest.IsolatedAsyncioTestCase):
         result = await resolve_astrbot_persona(SimpleNamespace(), self.snapshot)
         self.assertFalse(result.used)
 
+    async def test_missing_snapshot_does_not_use_global_default_persona(self) -> None:
+        manager = FakePersonaManager(
+            default={"name": "别的实例默认人格", "prompt": "不应被电话会话借用"}
+        )
+        result = await resolve_astrbot_persona(
+            SimpleNamespace(persona_manager=manager), None
+        )
+        self.assertFalse(result.used)
+        self.assertEqual(result.prompt, "")
+        self.assertEqual(manager.selected_calls, [])
+
     def test_mode_defaults_to_astrbot_persona(self) -> None:
         self.assertEqual(configured_persona_mode({}), "astrbot_persona")
         self.assertEqual(

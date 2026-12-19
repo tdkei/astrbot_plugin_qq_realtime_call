@@ -12,6 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core import qq_windows  # noqa: E402
+from core.call_context import OwnerEventSnapshot  # noqa: E402
 from core.manager import VoiceCallManager  # noqa: E402
 from core.qq_windows import WindowInfo  # noqa: E402
 
@@ -440,6 +441,90 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(manager._instance_from_owner_paths(instance_b_paths), "100000002")
         self.assertEqual(manager._instance_from_owner_paths([]), "")
+
+    def test_snapshot_for_instance_does_not_leak_from_another_bot(self) -> None:
+        manager = self.make_manager()
+        snapshot = OwnerEventSnapshot(
+            umo="key:FriendMessage:10001",
+            platform_id="key",
+            platform_name="aiocqhttp",
+            session_id="10001",
+            self_id="bot-b",
+            sender_id="10001",
+        )
+        manager._owner_snapshot = snapshot
+        manager._owner_snapshots["bot-b"] = snapshot
+        self.assertIs(manager._snapshot_for_instance("bot-b"), snapshot)
+        self.assertIsNone(manager._snapshot_for_instance("bot-a"))
+
+    def test_owner_snapshot_from_connected_aiocqhttp_platform(self) -> None:
+        manager = self.make_manager()
+        manager.context = SimpleNamespace(
+            platform_manager=SimpleNamespace(
+                platform_insts=[
+                    SimpleNamespace(
+                        meta=lambda: SimpleNamespace(
+                            id="platform_a", name="aiocqhttp"
+                        ),
+                        bot=SimpleNamespace(
+                            _wsr_api_clients={"100000001": object()}
+                        ),
+                    )
+                ]
+            )
+        )
+        snapshot = manager._owner_snapshot_from_platform("100000001")
+        self.assertIsNotNone(snapshot)
+        assert snapshot is not None
+        self.assertEqual(snapshot.umo, "platform_a:FriendMessage:10001")
+        self.assertEqual(snapshot.platform_id, "platform_a")
+        self.assertEqual(snapshot.platform_name, "aiocqhttp")
+        self.assertEqual(snapshot.self_id, "100000001")
+        self.assertIsNone(manager._owner_snapshot_from_platform("999999999"))
+
+    async def test_incoming_window_process_snapshot_uses_connected_platform(self) -> None:
+        manager = self.make_manager()
+        manager._ensure_instance("100000001")
+        manager._ensure_instance("100000002")
+        manager.context = SimpleNamespace(
+            platform_manager=SimpleNamespace(
+                platform_insts=[
+                    SimpleNamespace(
+                        meta=lambda: SimpleNamespace(
+                            id="platform_a", name="aiocqhttp"
+                        ),
+                        bot=SimpleNamespace(
+                            _wsr_api_clients={"100000001": object()}
+                        ),
+                    )
+                ]
+            )
+        )
+        call_windows = [WindowInfo(5, "语音通话", 0, 0, 100, 100)]
+        with (
+            patch("core.manager.resolve_provider_bundle", fake_resolve),
+            patch("core.manager.VoiceCallSession", FakeSession),
+            patch.object(qq_windows, "list_call_windows", return_value=call_windows),
+            patch.object(qq_windows, "window_texts", return_value=["语音通话", "主人"]),
+            patch.object(qq_windows, "answer_call", return_value={"clicked": True}),
+            patch.object(qq_windows, "shutdown_ui_worker", return_value=None),
+            patch.object(
+                manager,
+                "_incoming_instance_from_window_process",
+                return_value="100000001",
+            ),
+        ):
+            await manager.start()
+            for _ in range(100):
+                if manager.session is not None:
+                    break
+                await asyncio.sleep(0.02)
+            self.assertIsNotNone(manager.session)
+            snapshot = manager.session.kwargs["owner_snapshot"]
+            self.assertIsNotNone(snapshot)
+            self.assertEqual(snapshot.umo, "platform_a:FriendMessage:10001")
+            self.assertEqual(snapshot.self_id, "100000001")
+            await manager.shutdown()
 
 
 if __name__ == "__main__":

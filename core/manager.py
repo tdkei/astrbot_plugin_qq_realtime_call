@@ -343,7 +343,50 @@ class VoiceCallManager:
         state = self.instances.get(key)
         if state is not None and state.snapshot is not None:
             return state.snapshot
-        return self._owner_snapshots.get(key) or self._owner_snapshot
+        return self._owner_snapshots.get(key)
+
+    def _owner_snapshot_from_platform(self, self_id: str) -> OwnerEventSnapshot | None:
+        """Rebuild the owner-chat identity from a connected aiocqhttp bot.
+
+        After an AstrBot restart, profiled instances exist before any owner
+        message has recreated their per-instance event snapshot. The QQ
+        window still tells us which bot received the call, and aiocqhttp's
+        live client table maps that self_id to its configured platform id.
+        Using a synthetic owner-chat snapshot for that exact instance avoids
+        borrowing AstrBot's global default persona from another bot.
+        """
+
+        wanted = _text_key(self_id)
+        owner = _text_key(self.owner_qq)
+        if not wanted or not owner:
+            return None
+        manager = getattr(self.context, "platform_manager", None)
+        for platform in getattr(manager, "platform_insts", None) or []:
+            try:
+                meta = platform.meta()
+                platform_id = _text_key(getattr(meta, "id", ""))
+                if not platform_id:
+                    continue
+                bot = getattr(platform, "bot", None)
+                clients = getattr(bot, "_wsr_api_clients", None)
+                if not isinstance(clients, dict):
+                    continue
+                if not any(_text_key(key) == wanted for key in clients):
+                    continue
+                platform_name = _text_key(getattr(meta, "name", "")) or "aiocqhttp"
+                return OwnerEventSnapshot(
+                    umo=f"{platform_id}:FriendMessage:{owner}",
+                    platform_id=platform_id,
+                    platform_name=platform_name,
+                    session_id=owner,
+                    self_id=wanted,
+                    sender_id=owner,
+                    sender_name=owner,
+                    message_type="FriendMessage",
+                )
+            except Exception:
+                continue
+        return None
 
     def _known_bot_self_ids(self) -> tuple[str, ...]:
         values: list[str] = []
@@ -1224,6 +1267,14 @@ class VoiceCallManager:
                             logger.info(
                                 "[voice-call] 通过 QQ 通话窗口所属进程确认被叫实例：%s",
                                 key,
+                            )
+                    if snapshot is None and key:
+                        snapshot = self._owner_snapshot_from_platform(key)
+                        if snapshot is not None:
+                            self._owner_snapshots[key] = snapshot
+                            logger.info(
+                                "[voice-call] 通过已连接平台实例补全主人会话上下文：%s",
+                                snapshot.umo,
                             )
                     if (snapshot is None and bool(self.instances)) or (
                         len(self.instances) > 1

@@ -102,6 +102,11 @@ async def resolve_astrbot_persona(
             "[voice-call] AstrBot persona_manager 不可用，回退到原始 system_prompt"
         )
         return PersonaResolution()
+    if snapshot is None or not snapshot.umo:
+        logger.warning(
+            "[voice-call] 缺少主人会话快照，无法确定人格归属，回退到原始 system_prompt"
+        )
+        return PersonaResolution()
 
     selected_attempted = False
     if snapshot is not None and snapshot.umo:

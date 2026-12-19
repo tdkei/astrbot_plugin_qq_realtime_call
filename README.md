@@ -15,9 +15,9 @@
 
 ## 下载
 
-- **GitHub Releases**：[v1.6.1 发布页](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/tag/v1.6.1) ｜ [直接下载安装包](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/download/v1.6.1/astrbot_plugin_qq_realtime_call.zip)
+- **GitHub Releases**：[v1.6.1 发布页](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/tag/v1.6.2) ｜ [直接下载安装包](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/download/v1.6.2/astrbot_plugin_qq_realtime_call.zip)
 - **备用下载**：[123 云盘](https://1836394578.share.123pan.cn/123pan/g9JfTd-HT5dd) ｜ [夸克网盘](https://pan.quark.cn/s/cb85474e4d3e) ｜ [蓝奏云](https://wwart.lanzout.com/b01d7ht5nc)（密码：`17k6`）
-- **源码下载**：[ZIP](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.6.1.zip) ｜ [tar.gz](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.6.1.tar.gz)
+- **源码下载**：[ZIP](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.6.2.zip) ｜ [tar.gz](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.6.2.tar.gz)
 
 > **已通过 AstrBot 审核**：可在 AstrBot 插件市场直接下载。
 
@@ -820,7 +820,7 @@ STT→LLM→TTS 管线的分句/打断/错误回退、配置默认值、WAV 读�
 多实例隔离/占用拒绝、UIA 文本解析、记忆回写过滤/去重/关闭开关、WebUI API
 鉴权与 profile 校验、目录导入解析、参考音频 3~10 秒时长校验、FFmpeg 节点
 音量分析与裁剪/增益编辑、Windows 原生文件选择、悬浮保存与未保存离开提示、
-显存缓存清理、播放期间的 barge-in。当前共 208 项
+显存缓存清理、播放期间的 barge-in。当前共 212 项
 单元/集成测试。
 
 真实通话验收建议：
@@ -1072,3 +1072,10 @@ OpenAI Whisper 与 GPT-SoVITS。社区中 Windows 桌面 QQ 通话与本地音�
 ### v1.6.1
 
 - 移除了错误的支持平台：QQ 官方机器人没有语音通话功能。
+
+### v1.6.2
+
+- 修复 AstrBot 重启后的首通来电可能使用全局默认人格的问题：通过 QQ
+  通话窗口所属进程确认的机器人实例，现在会从已连接的 aiocqhttp 平台实例补全
+  对应 UMO，再解析人格与记忆；缺少主人会话快照时也不再借用全局默认人格，
+  避免跨实例串用。
