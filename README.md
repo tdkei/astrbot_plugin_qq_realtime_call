@@ -15,9 +15,9 @@
 
 ## 下载
 
-- **GitHub Releases**：[v1.6.0 发布页](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/tag/v1.6.0) ｜ [直接下载安装包](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/download/v1.6.0/astrbot_plugin_qq_realtime_call.zip)
+- **GitHub Releases**：[v1.6.0.1 发布页](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/tag/v1.6.0.1) ｜ [直接下载安装包](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/download/v1.6.0.1/astrbot_plugin_qq_realtime_call.zip)
 - **备用下载**：[123 云盘](https://1836394578.share.123pan.cn/123pan/g9JfTd-HT5dd) ｜ [夸克网盘](https://pan.quark.cn/s/cb85474e4d3e) ｜ [蓝奏云](https://wwart.lanzout.com/b01d7ht5nc)（密码：`17k6`）
-- **源码下载**：[ZIP](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.6.0.zip) ｜ [tar.gz](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.6.0.tar.gz)
+- **源码下载**：[ZIP](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.6.0.1.zip) ｜ [tar.gz](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.6.0.1.tar.gz)
 
 让机器人在 **Windows 桌面 QQ 的原生语音通话** 中真正“听、想、说”：
 
@@ -129,7 +129,7 @@ AstrBot 和 QQ 必须在同一个 Windows 登录会话中（不能把 AstrBot �
 | 系统 | Windows 10 / 11 |
 | QQ | 桌面版 QQ NT，机器人账号已登录；有可交互桌面 |
 | AstrBot | 4.28 及以上（本插件在 4.30.5 上开发与测试） |
-| 消息平台 | aiocqhttp（SnowLuma / NapCat 等 OneBot v11 实现）或 QQ 官方机器人；用于收发命令 |
+| 消息平台 | aiocqhttp（SnowLuma / NapCat 等 OneBot v11 实现）；用于收发命令 |
 | STT | AstrBot 已启用任一可用的 STT Provider（如 `sensevoice` 的 SenseVoiceSmall 或本地 Whisper），并在插件 `providers.stt_provider_id` 填写其 ID |
 | TTS | AstrBot 已启用任一可用的 TTS Provider；GPT-SoVITS（`gsv_tts_selfhost`）支持完整功能 |
 | 虚拟声卡 | 例如 [VB-Audio Virtual Cable](https://vb-audio.com/Cable/)，产生 `CABLE Input` / `CABLE Output` |
@@ -1066,3 +1066,7 @@ OpenAI Whisper 与 GPT-SoVITS。社区中 Windows 桌面 QQ 通话与本地音�
   不再使用标准库 logging 创建 logger、Handler 或挂载根 logger。
 - 移除基于内置 logging 的插件日志缓冲与查看器（含 `page/logs` API），日志由
   AstrBot 原生日志系统统一展示；`tts_weights` 中重复旁路输出也一并移除。
+
+### v1.6.0.1
+
+- 移除了错误的支持平台：QQ 官方机器人没有语音通话功能。

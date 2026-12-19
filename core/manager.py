@@ -376,7 +376,7 @@ class VoiceCallManager:
             if sender != self.owner_qq:
                 return
             platform_name = str(event.get_platform_name() or "").strip().lower()
-            if platform_name and platform_name not in {"aiocqhttp", "qq_official"}:
+            if platform_name and platform_name != "aiocqhttp":
                 return
             snapshot = OwnerEventSnapshot.from_event(event)
             if snapshot is not None:
