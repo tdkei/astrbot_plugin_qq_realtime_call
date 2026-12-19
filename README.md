@@ -5,6 +5,14 @@
 > **AI 生成声明**：本项目的代码、配置、测试与文档由 DeepSeek Harness 中的
 > AI 编程助手（`deepseek-flash`）生成和维护。
 
+## 免责声明
+
+本项目与腾讯、QQ、AstrBot 官方无关，也未获得其授权或认可，仅供学习研究和个人测试使用。
+
+本插件通过 Windows UI Automation 操作 QQ 桌面客户端，并使用虚拟声卡参与通话；这类自动化使用可能违反 QQ 服务条款，可能导致账号被限制或封禁。使用风险由使用者自行承担。
+
+请遵守当地法律法规及 QQ、AstrBot 的相关协议，并确保已获得通话对方同意；请勿用于商业营销、骚扰、诈骗、未授权录音或其他违法用途。项目作者不对使用本插件造成的账号、数据或其他损失负责。
+
 ## 下载
 
 - **GitHub Releases**：[v1.5.6 发布页](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/tag/v1.5.6) ｜ [直接下载安装包](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/download/v1.5.6/astrbot_plugin_qq_realtime_call.zip)
