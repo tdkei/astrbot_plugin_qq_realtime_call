@@ -7,7 +7,7 @@
 
 ## 免责声明
 
-本项目与腾讯、QQ、AstrBot 官方无关，也未获得其授权或认可，仅供学习研究和个人测试使用。
+本项目与腾讯、QQ、AstrBot 官方无关，也不代表其官方立场；仅供学习研究和个人测试使用。
 
 本插件通过 Windows UI Automation 操作 QQ 桌面客户端，并使用虚拟声卡参与通话；这类自动化使用可能违反 QQ 服务条款，可能导致账号被限制或封禁。使用风险由使用者自行承担。
 
@@ -18,6 +18,8 @@
 - **GitHub Releases**：[v1.6.0.1 发布页](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/tag/v1.6.0.1) ｜ [直接下载安装包](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/download/v1.6.0.1/astrbot_plugin_qq_realtime_call.zip)
 - **备用下载**：[123 云盘](https://1836394578.share.123pan.cn/123pan/g9JfTd-HT5dd) ｜ [夸克网盘](https://pan.quark.cn/s/cb85474e4d3e) ｜ [蓝奏云](https://wwart.lanzout.com/b01d7ht5nc)（密码：`17k6`）
 - **源码下载**：[ZIP](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.6.0.1.zip) ｜ [tar.gz](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.6.0.1.tar.gz)
+
+> **已通过 AstrBot 审核**：可在 AstrBot 插件市场直接下载。
 
 让机器人在 **Windows 桌面 QQ 的原生语音通话** 中真正“听、想、说”：
 
