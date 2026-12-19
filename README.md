@@ -15,9 +15,9 @@
 
 ## 下载
 
-- **GitHub Releases**：[v1.6.0.1 发布页](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/tag/v1.6.0.1) ｜ [直接下载安装包](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/download/v1.6.0.1/astrbot_plugin_qq_realtime_call.zip)
+- **GitHub Releases**：[v1.6.1 发布页](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/tag/v1.6.1) ｜ [直接下载安装包](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/download/v1.6.1/astrbot_plugin_qq_realtime_call.zip)
 - **备用下载**：[123 云盘](https://1836394578.share.123pan.cn/123pan/g9JfTd-HT5dd) ｜ [夸克网盘](https://pan.quark.cn/s/cb85474e4d3e) ｜ [蓝奏云](https://wwart.lanzout.com/b01d7ht5nc)（密码：`17k6`）
-- **源码下载**：[ZIP](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.6.0.1.zip) ｜ [tar.gz](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.6.0.1.tar.gz)
+- **源码下载**：[ZIP](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.6.1.zip) ｜ [tar.gz](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.6.1.tar.gz)
 
 > **已通过 AstrBot 审核**：可在 AstrBot 插件市场直接下载。
 
@@ -1069,6 +1069,6 @@ OpenAI Whisper 与 GPT-SoVITS。社区中 Windows 桌面 QQ 通话与本地音�
 - 移除基于内置 logging 的插件日志缓冲与查看器（含 `page/logs` API），日志由
   AstrBot 原生日志系统统一展示；`tts_weights` 中重复旁路输出也一并移除。
 
-### v1.6.0.1
+### v1.6.1
 
 - 移除了错误的支持平台：QQ 官方机器人没有语音通话功能。
