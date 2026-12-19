@@ -5,6 +5,12 @@
 > **AI 生成声明**：本项目的代码、配置、测试与文档由 DeepSeek Harness 中的
 > AI 编程助手（`deepseek-flash`）生成和维护。
 
+## 下载
+
+- **GitHub Releases**：[v1.5.6 发布页](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/tag/v1.5.6) ｜ [直接下载安装包](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/download/v1.5.6/astrbot_plugin_qq_realtime_call.zip)
+- **备用下载**：[123 云盘](https://1836394578.share.123pan.cn/123pan/g9JfTd-HT5dd) ｜ [夸克网盘](https://pan.quark.cn/s/cb85474e4d3e) ｜ [蓝奏云](https://wwart.lanzout.com/b01d7ht5nc)（密码：`17k6`）
+- **源码下载**：[ZIP](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.5.6.zip) ｜ [tar.gz](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.5.6.tar.gz)
+
 让机器人在 **Windows 桌面 QQ 的原生语音通话** 中真正“听、想、说”：
 
 ```text
