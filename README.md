@@ -15,7 +15,7 @@
 
 ## 下载
 
-- **GitHub Releases**：[v1.6.1 发布页](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/tag/v1.6.2) ｜ [直接下载安装包](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/download/v1.6.2/astrbot_plugin_qq_realtime_call.zip)
+- **GitHub Releases**：[v1.6.2 发布页](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/tag/v1.6.2) ｜ [直接下载安装包](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/download/v1.6.2/astrbot_plugin_qq_realtime_call.zip)
 - **备用下载**：[123 云盘](https://1836394578.share.123pan.cn/123pan/g9JfTd-HT5dd) ｜ [夸克网盘](https://pan.quark.cn/s/cb85474e4d3e) ｜ [蓝奏云](https://wwart.lanzout.com/b01d7ht5nc)（密码：`17k6`）
 - **源码下载**：[ZIP](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.6.2.zip) ｜ [tar.gz](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.6.2.tar.gz)
 
