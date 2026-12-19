@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import logging
+from astrbot.api import logger
 from dataclasses import dataclass
 from typing import Any
 
 from .config_utils import cfg_get
 from .whisper_guard import ensure_local_whisper_serialized
 
-logger = logging.getLogger(__name__)
 
 
 class ProviderResolutionError(RuntimeError):

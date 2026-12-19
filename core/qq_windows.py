@@ -13,7 +13,7 @@ MTA COM on its own worker threads.
 
 from __future__ import annotations
 
-import logging
+from astrbot.api import logger
 import queue
 import re
 import sys
@@ -23,7 +23,6 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 from typing import Any
 
-logger = logging.getLogger(__name__)
 
 DEFAULT_QQ_PROCESS_NAMES = ("qq.exe", "qqnt.exe")
 

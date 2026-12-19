@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import logging
+from astrbot.api import logger
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -10,7 +10,6 @@ from typing import Any
 from .config_utils import as_str_list, cfg_get
 from .emotion import EmotionRegistry
 
-logger = logging.getLogger(__name__)
 
 
 def _text(value: Any) -> str:

@@ -8,7 +8,7 @@ the parsing and fallback rules can be tested without AstrBot.
 
 from __future__ import annotations
 
-import logging
+from astrbot.api import logger
 import re
 from dataclasses import dataclass
 from typing import Any, Iterable
@@ -16,7 +16,6 @@ from typing import Any, Iterable
 from .config_utils import as_float, as_str_list, cfg_get
 from .text_utils import normalize_for_matching
 
-logger = logging.getLogger(__name__)
 
 DEFAULT_EMOTION_ALIASES = frozenset({"default", "默认"})
 

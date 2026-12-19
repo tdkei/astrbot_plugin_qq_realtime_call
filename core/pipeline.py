@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import logging
+from astrbot.api import logger
 import threading
 import time
 import uuid
@@ -33,7 +33,6 @@ from .text_utils import (
 from .vad import Utterance
 from .whisper_guard import ensure_local_whisper_serialized
 
-logger = logging.getLogger(__name__)
 
 TSpeaker = Callable[[str, "threading.Event | None"], Awaitable[bool]]
 

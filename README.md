@@ -15,9 +15,9 @@
 
 ## 下载
 
-- **GitHub Releases**：[v1.5.6 发布页](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/tag/v1.5.6) ｜ [直接下载安装包](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/download/v1.5.6/astrbot_plugin_qq_realtime_call.zip)
+- **GitHub Releases**：[v1.5.7 发布页](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/tag/v1.5.7) ｜ [直接下载安装包](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/download/v1.5.7/astrbot_plugin_qq_realtime_call.zip)
 - **备用下载**：[123 云盘](https://1836394578.share.123pan.cn/123pan/g9JfTd-HT5dd) ｜ [夸克网盘](https://pan.quark.cn/s/cb85474e4d3e) ｜ [蓝奏云](https://wwart.lanzout.com/b01d7ht5nc)（密码：`17k6`）
-- **源码下载**：[ZIP](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.5.6.zip) ｜ [tar.gz](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.5.6.tar.gz)
+- **源码下载**：[ZIP](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.5.7.zip) ｜ [tar.gz](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.5.7.tar.gz)
 
 让机器人在 **Windows 桌面 QQ 的原生语音通话** 中真正“听、想、说”：
 
@@ -534,9 +534,10 @@ conversation:
   备份）”。编辑器里可同步修改 `prompt_text`，应用后仍需点击右下角“保存”。
   通话/监听进行中会拒绝修改参考音频（409）。
 - **插件日志面板**：WebUI 底部新增“插件日志”区域。`core/log_buffer.py`
-  用线程安全环形缓冲捕获最多 1000 条近期日志，同时挂接 Python 根 logger、
-  AstrBot 的插件 logger 与所有插件子模块 logger（覆盖标准 logging 与
-  astrbot.api.logger 两种来源，包括 `propagate=False` 的子模块）。
+  用线程安全环形缓冲捕获最多 1000 条近期日志。所有插件模块统一通过
+  `from astrbot.api import logger` 记录，日志缓冲挂接 AstrBot 的插件 logger
+  （包括 `propagate=False` 的 logger）；标准库 logging 仅用于日志缓冲自身的
+  Handler / LogRecord 类型。
   页面通过管理员鉴权 API `page/logs` 每次最多读取 500 条，可按
   INFO/WARNING/ERROR 最低级别与关键词筛选；每行显示时间、级别、来源文件和
   消息，异常包含 traceback，自动跟随最新日志。日志仅保存在进程内存，AstrBot
@@ -827,7 +828,7 @@ STT→LLM→TTS 管线的分句/打断/错误回退、配置默认值、WAV 读�
 多实例隔离/占用拒绝、UIA 文本解析、记忆回写过滤/去重/关闭开关、WebUI API
 鉴权与 profile 校验、目录导入解析、参考音频 3~10 秒时长校验、FFmpeg 节点
 音量分析与裁剪/增益编辑、Windows 原生文件选择、悬浮保存与未保存离开提示、
-插件日志缓冲与查看器、显存缓存清理、播放期间的 barge-in。当前共 211 项
+插件日志缓冲与查看器、显存缓存清理、播放期间的 barge-in。当前共 213 项
 单元/集成测试。
 
 真实通话验收建议：
@@ -1069,3 +1070,9 @@ OpenAI Whisper 与 GPT-SoVITS。社区中 Windows 桌面 QQ 通话与本地音�
   1200 节点上限，或挂断控件不是 ButtonControl / 名称不在旧列表中。现在改为
   广度优先搜索最多 6000 节点，挂断时额外用 Name/HelpText/AutomationId 及
   非 Button 控件兜底，最后以关闭通话窗口作为兜底。
+
+### v1.5.7
+
+- 按 AstrBot 插件规范，所有模块的 logger 统一改为 `from astrbot.api import logger`，
+  不再使用 `logging.getLogger(__name__)` 创建标准库 logger。插件日志面板改由
+  AstrBot 插件 logger 捕获；`tts_weights` 中重复旁路输出也一并移除。

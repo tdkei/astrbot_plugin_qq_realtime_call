@@ -2,6 +2,12 @@
 
 本文件与 README「更新记录」同步；完整配置与用法见 [README.md](README.md)。
 
+## v1.5.7
+
+- 按 AstrBot 插件规范，所有模块的 logger 统一改为 `from astrbot.api import logger`，
+  不再使用 `logging.getLogger(__name__)` 创建标准库 logger。插件日志面板改由
+  AstrBot 插件 logger 捕获；`tts_weights` 中重复旁路输出也一并移除。
+
 ## v1.5.6
 
 - 修复机器人调用挂断后只停止本地会话、QQ 电话仍保持的问题：挂断按钮搜索

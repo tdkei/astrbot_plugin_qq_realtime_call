@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import logging
 import math
 import wave
 from pathlib import Path
 from typing import Any
 
-logger = logging.getLogger(__name__)
 
 REFERENCE_AUDIO_MIN_SECONDS = 3.0
 REFERENCE_AUDIO_MAX_SECONDS = 10.0

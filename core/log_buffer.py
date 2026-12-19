@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+# Used only for the standard Handler/LogRecord types that receive records from
+# astrbot.api's plugin logger; this module does not create or emit a logger.
 import logging
 import re
 import threading

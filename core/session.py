@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import logging
+from astrbot.api import logger
 import threading
 import time
 from collections.abc import Awaitable, Callable
@@ -35,7 +35,6 @@ from .tts_profiles import (
 )
 from .vad import StreamingVad, Utterance
 
-logger = logging.getLogger(__name__)
 
 
 class VoiceCallSession:

@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import logging
+from astrbot.api import logger
 import sys
 from pathlib import Path
 from typing import Any
 
-logger = logging.getLogger(__name__)
 
 AUDIO_FILE_TYPES = [
     ("音频文件", "*.wav *.mp3 *.flac *.ogg *.m4a *.aac *.wma"),

@@ -191,6 +191,8 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
                 if manager.session is None:
                     break
                 await asyncio.sleep(0.02)
+            # _stop_session clears self.session before the stop task finishes.
+            await asyncio.sleep(0.02)
             self.assertIsNone(manager.session)
             self.assertTrue(session.closed)
             await manager.shutdown()

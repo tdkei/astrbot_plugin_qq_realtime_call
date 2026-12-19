@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import logging
+from astrbot.api import logger
 import inspect
 from typing import Any
 
 from .config_utils import as_bool, cfg_get
 
-logger = logging.getLogger(__name__)
 
 OUTGOING_CALL_TOOL_NAME = "start_qq_voice_call"
 HANGUP_TOOL_NAME = "end_qq_voice_call"

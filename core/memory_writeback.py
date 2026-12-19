@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import logging
+from astrbot.api import logger
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any
@@ -21,7 +21,6 @@ from .memory_hooks import (
 from .peer import PeerIdentity
 from .text_utils import clean_for_speech, is_meaningful_transcript
 
-logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)

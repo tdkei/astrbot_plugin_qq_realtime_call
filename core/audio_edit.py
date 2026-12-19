@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import importlib
-import logging
+from astrbot.api import logger
 import math
 import os
 import shutil
@@ -22,7 +22,6 @@ from .audio_validation import (
     probe_audio_duration,
 )
 
-logger = logging.getLogger(__name__)
 
 ANALYSIS_SAMPLE_RATE = 16000
 _MAX_NODES = 120

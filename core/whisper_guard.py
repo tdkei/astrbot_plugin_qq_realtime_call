@@ -14,11 +14,10 @@ by AstrBot's own STT pipeline for the same provider instance.
 
 from __future__ import annotations
 
-import logging
+from astrbot.api import logger
 import threading
 from typing import Any
 
-logger = logging.getLogger(__name__)
 
 _LOCK_ATTR = "_voice_call_transcribe_serial_lock"
 _INSTALL_LOCK = threading.Lock()

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import logging
+from astrbot.api import logger
 import shutil
 import time
 import uuid
@@ -15,7 +15,6 @@ from .pipeline import PipelineSettings
 from .providers import resolve_provider_bundle
 from .text_utils import clean_for_speech, clean_transcript
 
-logger = logging.getLogger(__name__)
 
 SELFTEST_TEXT = "这是一条语音通话链路自检。如果你能听到这句话，说明语音合成正常。"
 

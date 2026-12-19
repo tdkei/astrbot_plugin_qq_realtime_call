@@ -3,24 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import logging
+from astrbot.api import logger
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
-
-logger = logging.getLogger(__name__)
-
-
-def _ab_log(level: str, message: str) -> None:
-    """Also route important switch events to AstrBot's visible plugin log."""
-
-    try:
-        from astrbot.api import logger as astrbot_logger
-
-        getattr(astrbot_logger, level)(message)
-    except Exception:
-        pass
 
 
 def _text(value: Any) -> str:
@@ -142,7 +129,6 @@ class GsvWeightManager:
         self._warned_missing.add(path)
         message = f"[voice-call] TTS profile 权重文件不存在，回退当前权重：{path}"
         logger.warning("%s", message)
-        _ab_log("warning", message)
 
     async def ensure_weights(
         self,
@@ -189,7 +175,6 @@ class GsvWeightManager:
                         "[voice-call] 已切换 GPT 权重：%s",
                         Path(gpt).name,
                     )
-                    _ab_log("info", f"[voice-call] 已切换 GPT 权重：{Path(gpt).name}")
                 if sovits and sovits != self._loaded_sovits:
                     await self._set(sovits, "sovits")
                     self._loaded_sovits = sovits
@@ -198,18 +183,10 @@ class GsvWeightManager:
                         "[voice-call] 已切换 SoVITS 权重：%s",
                         Path(sovits).name,
                     )
-                    _ab_log(
-                        "info",
-                        f"[voice-call] 已切换 SoVITS 权重：{Path(sovits).name}",
-                    )
             except Exception as exc:
                 message = f"{type(exc).__name__}: {exc}"
                 self.last_error = message
                 logger.warning("[voice-call] 切换 GPT-SoVITS 权重失败，回退当前权重：%s", exc)
-                _ab_log(
-                    "warning",
-                    f"[voice-call] 切换 GPT-SoVITS 权重失败，回退当前权重：{exc}",
-                )
                 result.ok = False
                 result.error = message
                 return result
@@ -241,7 +218,6 @@ class GsvWeightManager:
             if not self._needs_cleanup:
                 return False
             logger.info("[voice-call] 通话结束，重启 GPT-SoVITS 清理旧权重显存缓存")
-            _ab_log("info", "[voice-call] 通话结束，重启 GPT-SoVITS 清理旧权重显存缓存")
             try:
                 await self._request(
                     f"{self.api_base}/control", {"command": "restart"}
@@ -265,12 +241,7 @@ class GsvWeightManager:
                     "[voice-call] 重启 GPT-SoVITS 释放显存后等待就绪超时；"
                     "下次通话会继续校验权重"
                 )
-                _ab_log(
-                    "warning",
-                    "[voice-call] 重启 GPT-SoVITS 释放显存后等待就绪超时",
-                )
                 return False
             self._needs_cleanup = False
             logger.info("[voice-call] GPT-SoVITS 已重启，旧权重显存缓存已释放")
-            _ab_log("info", "[voice-call] GPT-SoVITS 已重启，旧权重显存缓存已释放")
             return True

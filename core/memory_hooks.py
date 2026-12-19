@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import logging
+from astrbot.api import logger
 import time
 import uuid
 from dataclasses import dataclass
@@ -13,7 +13,6 @@ from typing import Any
 from .call_context import OwnerEventSnapshot
 from .defaults import MEMORY_HOOK_TIMEOUT_SECONDS
 
-logger = logging.getLogger(__name__)
 
 _MEMORY_KEYWORDS = ("memory", "记忆")
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import logging
+from astrbot.api import logger
 import os
 import uuid
 from pathlib import Path
@@ -10,7 +10,6 @@ from typing import Any
 
 from .emotion import EmotionRef, EmotionRegistry
 
-logger = logging.getLogger(__name__)
 
 _GSV_TYPES = {"gsv_tts_selfhost", "gsv_tts"}
 

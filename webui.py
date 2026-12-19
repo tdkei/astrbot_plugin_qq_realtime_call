@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import copy
-import logging
+from astrbot.api import logger
 import tempfile
 import time
 import uuid
@@ -41,7 +41,6 @@ except Exception:  # pragma: no cover - older AstrBot or unit tests
     json_response = None
     request = None
 
-logger = logging.getLogger(__name__)
 
 PLUGIN_NAME = "astrbot_plugin_qq_realtime_call"
 VIEW_NAME = "call-console"

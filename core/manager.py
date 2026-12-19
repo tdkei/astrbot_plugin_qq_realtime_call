@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import logging
+from astrbot.api import logger
 import re
 import sys
 import time
@@ -36,7 +36,6 @@ from .tts_profiles import (
 )
 from .tts_weights import GsvWeightManager
 
-logger = logging.getLogger(__name__)
 
 
 class CallError(RuntimeError):

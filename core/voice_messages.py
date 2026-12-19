@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import logging
+from astrbot.api import logger
 import re
 import shutil
 import time
@@ -17,7 +17,6 @@ from .pipeline import PipelineSettings, collect_text_reply
 from .providers import resolve_provider_bundle
 from .text_utils import clean_transcript, is_meaningful_transcript, truncate_for_speech
 
-logger = logging.getLogger(__name__)
 
 DEFAULT_VOICE_MESSAGE_PROMPT = (
     "你正在通过 QQ 语音消息与用户对话。用户发来的是语音，你的回答会被合成成语音。"

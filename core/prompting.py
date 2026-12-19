@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import inspect
-import logging
+from astrbot.api import logger
 from dataclasses import dataclass
 from typing import Any, Iterable
 
@@ -18,7 +18,6 @@ from .defaults import (
 )
 from .peer import PeerIdentity
 
-logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
