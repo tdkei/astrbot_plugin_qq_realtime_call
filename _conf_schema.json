@@ -1,0 +1,595 @@
+{
+  "enabled": {
+    "type": "bool",
+    "description": "启用语音通话插件",
+    "hint": "总开关。关闭后不会自动拨号、不会监听来电，所有通话命令和语音消息模式也会停用。",
+    "default": true
+  },
+  "owner_qq": {
+    "type": "string",
+    "description": "主人 QQ 号",
+    "hint": "唯一允许要求插件拨打电话的人；外呼的接听方也是该 QQ。留空时不能外呼，也不允许通过自然语言或 LLM 工具触发，只能由管理员使用 /voicecall listen。",
+    "default": ""
+  },
+  "llm_tools": {
+    "type": "object",
+    "description": "LLM 工具",
+    "hint": "允许模型通过函数调用主动联系主人；仍只允许 owner_qq 本人在私聊中使用。",
+    "items": {
+      "enable_outgoing_call": {
+        "type": "bool",
+        "description": "允许机器人主动拨打 QQ 语音通话",
+        "hint": "开启后，LLM 可以使用 start_qq_voice_call 工具主动拨打 owner_qq；关闭并保存后，插件会在每次 LLM 请求中隐藏该工具，模型无法看到或调用。",
+        "default": true
+      },
+      "enable_hangup_call": {
+        "type": "bool",
+        "description": "允许通话中的 LLM 挂断电话",
+        "hint": "开启后，LLM 可看到 end_qq_voice_call 工具，只能在本人的私聊会话且当前有通话时调用；关闭后通话中的 LLM 也不会获得这个工具。",
+        "default": true
+      }
+    }
+  },
+  "providers": {
+    "type": "object",
+    "description": "模型 Provider",
+    "hint": "留空或 ID 不存在时会自动回退：优先使用 whisper_selfhost 类型的本地 STT 和 gpt_sovits / gsv_tts_selfhost 类型的本地 TTS。",
+    "items": {
+      "stt_provider_id": {
+        "type": "string",
+        "description": "STT Provider ID",
+        "hint": "必须是 AstrBot 已启用的语音转文本 Provider。默认 whisper_selfhost 对应本地 openai_whisper_selfhost。",
+        "default": "whisper_selfhost"
+      },
+      "tts_provider_id": {
+        "type": "string",
+        "description": "TTS Provider ID",
+        "hint": "必须是 AstrBot 已启用的文本转语音 Provider。默认 gsv_tts 对应本地 gsv_tts_selfhost（GPT-SoVITS）。",
+        "default": "gsv_tts"
+      },
+      "llm_provider_id": {
+        "type": "string",
+        "description": "LLM Provider ID",
+        "hint": "留空则使用 AstrBot 当前对话 Provider。格式例如 deepseek/deepseek-flash。",
+        "default": ""
+      }
+    }
+  },
+  "conversation": {
+    "type": "object",
+    "description": "通话对话设置",
+    "hint": "",
+    "items": {
+      "system_prompt": {
+        "type": "text",
+        "description": "通话系统提示词",
+        "hint": "建议要求模型只说一到两句口语短句、不要 Markdown。系统会逐句送入 TTS。",
+        "default": "你正在通过 QQ 语音电话与用户实时通话。请始终用自然、口语化的中文回答，一次只说一到两句，句子尽量短，方便语音合成和后快速接话。不要使用 Markdown、列表、标题、代码块、表情符号或括号里的动作描写，不要朗读网址，也不要提到你是文字模型。如果没有听清，就自然地请对方再说一遍；回答要先直接回应对方的问题。"
+      },
+      "persona_mode": {
+        "type": "string",
+        "description": "通话人格模式",
+        "hint": "astrbot_persona：使用 AstrBot 当前会话的人格提示词，并追加通话短句约束；default：只使用原始 system_prompt，保持旧行为。",
+        "options": [
+          "astrbot_persona",
+          "default"
+        ],
+        "labels": [
+          "AstrBot 人格（推荐）",
+          "仅使用原始 system_prompt"
+        ],
+        "default": "astrbot_persona"
+      },
+      "include_memory": {
+        "type": "bool",
+        "description": "注入记忆插件上下文",
+        "hint": "人格模式下，尝试调用名称或描述包含 memory/记忆 的插件（例如 angel_memory）的 LLM 请求注入钩子；取不到或出错会自动跳过。",
+        "default": true
+      },
+      "error_reply": {
+        "type": "string",
+        "description": "出错时的语音提示",
+        "hint": "STT、LLM 或 TTS 出错时尝试朗读这句话；留空则不播放错误提示。",
+        "default": "抱歉，我这边刚刚没听清，你可以再说一遍吗？"
+      },
+      "soft_split_chars": {
+        "type": "int",
+        "description": "逗号切句阈值",
+        "hint": "流式生成时，当逗号前已有这么多字就切一段送入 TTS，可降低首句语音等待时间。",
+        "default": 24
+      },
+      "hard_split_chars": {
+        "type": "int",
+        "description": "无标点硬切阈值",
+        "hint": "模型一直不输出标点时，达到该长度强制切句。",
+        "default": 120
+      },
+      "max_reply_chars": {
+        "type": "int",
+        "description": "单段朗读字符上限",
+        "hint": "每一段送入 TTS 的文本最大长度，过于啰嗦的回复会被截短。",
+        "default": 400
+      },
+      "stt_timeout_seconds": {
+        "type": "float",
+        "description": "STT 超时（秒）",
+        "hint": "本地 Whisper 在 CPU 上可能较慢，卡住超过该时间会放弃本轮。",
+        "default": 90.0
+      },
+      "tts_timeout_seconds": {
+        "type": "float",
+        "description": "TTS 超时（秒）",
+        "hint": "GPT-SoVITS 合成或播放超时时间。",
+        "default": 120.0
+      },
+      "log_transcripts": {
+        "type": "bool",
+        "description": "日志记录通话文字",
+        "hint": "开启后会在 AstrBot 日志中打印识别结果和回复文本；内容可能比较私密，可关闭。",
+        "default": true
+      },
+      "max_history_messages": {
+        "type": "int",
+        "description": "保留的上下文消息数",
+        "hint": "一次通话内保留的最近 user/assistant 消息条数上限。",
+        "default": 16
+      },
+      "max_history_chars": {
+        "type": "int",
+        "description": "保留的上下文字符上限",
+        "hint": "超过后会从最早的一对对话开始丢弃。",
+        "default": 6000
+      },
+      "record_to_memory": {
+        "type": "bool",
+        "description": "将通话内容写入记忆与会话历史",
+        "hint": "开启后，每轮有效的通话（对方转写 + 最终回复）会异步写入 AstrBot 当前会话历史，并调用已安装记忆插件（如 angel_memory）的写入钩子。空文本、错误提示和被抢话打断的未说完回复不写入。",
+        "default": true
+      },
+      "memory_source_tag": {
+        "type": "string",
+        "description": "语音通话记忆来源标识",
+        "hint": "写入记忆插件或日志时附带的来源标记，默认 voice_call；便于在记忆面板/日志中区分电话里说的话。留空则使用默认值。",
+        "default": "voice_call"
+      }
+    }
+  },
+  "audio": {
+    "type": "object",
+    "description": "音频与 VAD 设置",
+    "hint": "Windows 下用 WASAPI 回环采集对方声音，用虚拟声卡把 TTS 送入 QQ 麦克风。",
+    "items": {
+      "capture_mode": {
+        "type": "string",
+        "description": "采集方式",
+        "hint": "loopback：采集 QQ 通话声音播放到的扬声器（推荐，天然隔离 TTS）；microphone：采集指定麦克风/虚拟输入。",
+        "options": [
+          "loopback",
+          "microphone"
+        ],
+        "labels": [
+          "系统回环（推荐）",
+          "麦克风"
+        ],
+        "default": "loopback"
+      },
+      "loopback_speaker": {
+        "type": "string",
+        "description": "用于回环采集的扬声器",
+        "hint": "留空使用 Windows 默认扬声器。QQ 通话声音实际从哪个扬声器输出，就填哪个；需与 /voicecall devices 的输出设备名称匹配。",
+        "default": ""
+      },
+      "input_device": {
+        "type": "string",
+        "description": "麦克风输入设备（可选）",
+        "hint": "仅 capture_mode=microphone 时使用；通常填虚拟声卡的录音端或 QQ 通话声音进入的虚拟设备。",
+        "default": ""
+      },
+      "output_device": {
+        "type": "string",
+        "description": "TTS 输出设备",
+        "hint": "必须填 QQ 麦克风所监听的虚拟声卡播放端，例如 VB-Audio Virtual Cable 的 CABLE Input。TTS 从这里进入 QQ 麦克风，再送入通话。",
+        "default": "CABLE Input"
+      },
+      "sample_rate": {
+        "type": "int",
+        "description": "采集采样率",
+        "hint": "推荐 16000；如果改成 44100 等值，WebRTC VAD 不可用时会自动改用能量 VAD。",
+        "default": 16000
+      },
+      "output_sample_rate": {
+        "type": "int",
+        "description": "TTS 播放采样率",
+        "hint": "通常为 48000，与虚拟声卡混音格式一致。",
+        "default": 48000
+      },
+      "vad_engine": {
+        "type": "string",
+        "description": "VAD 引擎",
+        "hint": "webrtcvad 更抗噪；如果 webrtcvad 加载失败会自动回退到能量 VAD。",
+        "options": [
+          "webrtcvad",
+          "energy"
+        ],
+        "labels": [
+          "WebRTC VAD（推荐）",
+          "能量阈值"
+        ],
+        "default": "webrtcvad"
+      },
+      "vad_aggressiveness": {
+        "type": "int",
+        "description": "WebRTC VAD 灵敏度",
+        "hint": "0-3，越大越积极过滤非语音，也更容易漏掉轻声。",
+        "default": 2
+      },
+      "energy_threshold": {
+        "type": "float",
+        "description": "能量 VAD 阈值",
+        "hint": "仅使用能量 VAD 时生效；0.02 约等于 -34 dBFS 的 RMS。环境很吵时可调高。",
+        "default": 0.02
+      },
+      "pre_roll_ms": {
+        "type": "int",
+        "description": "语音前导缓存（毫秒）",
+        "hint": "检测到说话时保留之前的音频，避免吞掉首字。",
+        "default": 300
+      },
+      "speech_start_ms": {
+        "type": "int",
+        "description": "语音开始确认时长（毫秒）",
+        "hint": "连续检测到这么多语音帧才算开口，用于防止噪声误触发开口打断。",
+        "default": 90
+      },
+      "silence_ms": {
+        "type": "int",
+        "description": "静音断句时长（毫秒）",
+        "hint": "用户停止说话超过该时间就认为一句话结束。",
+        "default": 650
+      },
+      "min_speech_ms": {
+        "type": "int",
+        "description": "最短有效语音（毫秒）",
+        "hint": "少于该时长的声音会被当成噪声丢弃。",
+        "default": 180
+      },
+      "max_utterance_seconds": {
+        "type": "float",
+        "description": "单句话最长时长（秒）",
+        "hint": "到时强制切段送入 STT，避免用户一直说导致无法回复。",
+        "default": 20.0
+      },
+      "barge_in": {
+        "type": "bool",
+        "description": "允许开口打断",
+        "hint": "开启后，AI 正在合成或播放时会因用户开口而立即停止，并处理新的语音。",
+        "default": true
+      },
+      "max_pending_utterances": {
+        "type": "int",
+        "description": "待处理语音队列上限",
+        "hint": "处理不过来的旧语音会被丢弃，保留最新几句。",
+        "default": 3
+      }
+    }
+  },
+  "windows_call": {
+    "type": "object",
+    "description": "Windows QQ 通话控制",
+    "hint": "OneBot 没有原生 QQ 通话接口，这部分通过 Windows 桌面 QQ 窗口自动化完成。",
+    "items": {
+      "enabled": {
+        "type": "bool",
+        "description": "启用桌面 QQ 通话控制",
+        "hint": "关闭后不能自动拨号/接听，但可在手动通话后使用 /voicecall listen 启动音频会话。",
+        "default": true
+      },
+      "watcher_enabled": {
+        "type": "bool",
+        "description": "监视 QQ 通话窗口",
+        "hint": "用于检测通话窗口关闭并自动结束会话，也用于可选的来电监听/接听。",
+        "default": true
+      },
+      "poll_seconds": {
+        "type": "float",
+        "description": "窗口轮询间隔（秒）",
+        "hint": "越小越灵敏，但会稍微增加 UI 自动化开销。",
+        "default": 1.0
+      },
+      "auto_listen": {
+        "type": "bool",
+        "description": "自动监听匹配的来电",
+        "hint": "匹配到 owner / allowed 的来电才自动启动音频会话；昵称先用 windows_call.caller_aliases 补全 QQ 号。unknown 默认不处理，多实例无法判断被叫实例时也不会自动监听。",
+        "default": true
+      },
+      "auto_answer": {
+        "type": "bool",
+        "description": "自动点击接听",
+        "hint": "危险项：默认关闭。开启后会对已通过身份判断的来电自动点击接听按钮；unknown 默认不会自动接听。",
+        "default": false
+      },
+      "allowed_callers": {
+        "type": "list",
+        "description": "来电白名单（昵称/备注或 QQ 号）",
+        "hint": "与 QQ 通话窗口解析出的对端昵称/QQ 做匹配；建议同时配置 caller_aliases 把昵称映射到 QQ 号。owner 需要通过 owner_qq 或别名确认，不能只凭名字。",
+        "default": []
+      },
+      "call_window_title": {
+        "type": "string",
+        "description": "QQ 通话窗口标题包含的文本",
+        "hint": "不同 QQ 版本可能不同；默认“语音通话”。",
+        "default": "语音通话"
+      },
+      "answer_button_names": {
+        "type": "list",
+        "description": "接听按钮名称",
+        "hint": "按 UI Automation 按钮名称精确或子串匹配，按顺序尝试。",
+        "default": [
+          "接听",
+          "接听电话"
+        ]
+      },
+      "hangup_button_names": {
+        "type": "list",
+        "description": "挂断按钮名称",
+        "hint": "按 UI Automation 按钮名称精确或子串匹配，按顺序尝试。",
+        "default": [
+          "挂断",
+          "挂断电话",
+          "结束通话"
+        ]
+      },
+      "qq_process_names": {
+        "type": "list",
+        "description": "QQ 进程名",
+        "hint": "通常为 qq.exe / qqnt.exe。若使用其它 QQ 客户端，可补充其进程序名。",
+        "default": [
+          "qq.exe",
+          "qqnt.exe"
+        ]
+      },
+      "outgoing": {
+        "type": "object",
+        "description": "主动外呼",
+        "hint": "外呼只拨给 owner_qq。请先在机器人 QQ 桌面端打开与主人的一对一聊天窗口。",
+        "items": {
+          "contact_title": {
+            "type": "string",
+            "description": "与主人聊天窗口的标题",
+            "hint": "Windows 任务栏/窗口标题里显示的备注或昵称，例如“张三”。必须能精确匹配当前可见的 QQ 聊天窗口。",
+            "default": ""
+          },
+          "use_uia": {
+            "type": "bool",
+            "description": "优先用 UI Automation 找通话按钮",
+            "hint": "找不到时自动使用下面的坐标回退。不同 QQ 版本界面差异大，必要时可关闭并只调坐标。",
+            "default": true
+          },
+          "dial_button_names": {
+            "type": "list",
+            "description": "拨号按钮名称",
+            "hint": "在聊天窗口按 UI Automation ButtonControl 名称匹配。",
+            "default": [
+              "语音通话",
+              "语音电话"
+            ]
+          },
+          "fallback_offset_from_right": {
+            "type": "int",
+            "description": "坐标回退：距窗口右边距离",
+            "hint": "单位像素，相对于聊天窗口右上角。QQ 更新或缩放后可能需要调整。",
+            "default": 285
+          },
+          "fallback_offset_y": {
+            "type": "int",
+            "description": "坐标回退：距窗口顶部距离",
+            "hint": "单位像素，相对于聊天窗口顶部。",
+            "default": 84
+          },
+          "timeout_seconds": {
+            "type": "float",
+            "description": "等待通话窗口超时（秒）",
+            "hint": "点击按钮后等待“语音通话”窗口出现的最长时间。",
+            "default": 12.0
+          }
+        }
+      },
+      "caller_aliases": {
+        "type": "template_list",
+        "description": "来电者昵称 → QQ 号映射",
+        "hint": "从 QQ 通话窗口解析到昵称后，用这里的映射补全真实 QQ 号，避免同名/备注串号。添加条目：display_name 填窗口里显示的昵称/备注，qq 填对应 QQ 号。",
+        "templates": {
+          "alias": {
+            "name": "昵称 → QQ",
+            "items": {
+              "display_name": {
+                "type": "string",
+                "description": "窗口昵称/备注",
+                "hint": "例如：好友、妈妈、主人。支持完全匹配（忽略大小写和空白）。",
+                "default": ""
+              },
+              "qq": {
+                "type": "string",
+                "description": "QQ 号",
+                "hint": "这个昵称对应的真实 QQ 号，仅填数字。",
+                "default": ""
+              }
+            }
+          }
+        },
+        "default": []
+      },
+      "allow_unknown_callers": {
+        "type": "bool",
+        "description": "允许无法识别的来电者进入 AI 会话",
+        "hint": "默认关闭。无法把来电窗口里的昵称映射到 owner_qq / allowed_callers 的 QQ 号时会标记为 unknown，自动监听不会启动 AI 会话；开启后才允许 unknown 来电进入 AI 会话。",
+        "default": false
+      }
+    }
+  },
+  "voice_message": {
+    "type": "object",
+    "description": "QQ 语音消息备用模式",
+    "hint": "这条链路不依赖通话窗口：收到 QQ 语音消息后转文字，再生成语音回复发送。默认关闭。",
+    "items": {
+      "enabled": {
+        "type": "bool",
+        "description": "启用语音消息转语音回复",
+        "hint": "仅处理白名单用户（留空时仅主人）发来的语音消息。开启后会由本插件接管事件，不再走普通 LLM 回复。",
+        "default": false
+      },
+      "allowed_users": {
+        "type": "list",
+        "description": "允许的用户 QQ 号",
+        "hint": "留空时仅 owner_qq 可用；群聊还需开启 allow_groups。",
+        "default": []
+      },
+      "allow_groups": {
+        "type": "bool",
+        "description": "允许群聊语音消息",
+        "hint": "默认关闭，避免机器人在群里频繁语音刷屏。",
+        "default": false
+      },
+      "system_prompt": {
+        "type": "text",
+        "description": "语音消息系统提示词",
+        "hint": "留空使用内置提示词。",
+        "default": ""
+      }
+    }
+  },
+  "tts": {
+    "type": "object",
+    "description": "TTS 情绪参考音频",
+    "hint": "全局 tts.emotion_refs 作为未匹配到 tts.profiles 实例时的回退；每个 profile 可拥有独立的 GPT/SoVITS 权重与 emotion_refs。",
+    "items": {
+      "emotion_refs": {
+        "type": "template_list",
+        "description": "情绪参考音频列表（按实例多选匹配）",
+        "hint": "公共情绪参考音频列表：每项对应一种情绪，并可用 match_instances 同时匹配多个 TTS profile 实例（不选表示所有实例通用）。LLM 可在句首用 [开心] 或 <emo:开心> 标注，标签会剥离；没有标注且未命中关键词时用 default。推荐用插件扩展页维护。 参考音频时长必须在 3~10 秒之间（含边界）。",
+        "templates": {
+          "emotion": {
+            "name": "情绪参考音频",
+            "items": {
+              "name": {
+                "type": "string",
+                "description": "情绪名",
+                "hint": "LLM 标签使用的名字，例如 开心 / 温柔 / 生气 / 害羞 / 傲娇 / default。default（或 默认）作为未匹配时的回退。",
+                "default": ""
+              },
+              "match_instances": {
+                "type": "list",
+                "description": "匹配的实例（可多选）",
+                "hint": "填写 tts.profiles 中已有实例的 id（例如 assistant_a、assistant_b），可填多个；留空表示所有实例通用。插件扩展页会用多选复选框列出已有实例。",
+                "default": []
+              },
+              "keywords": {
+                "type": "list",
+                "description": "情绪关键词",
+                "hint": "LLM 输出中可识别情绪的词，例如 哈哈、太棒了。显式情绪标签优先于关键词匹配。",
+                "default": []
+              },
+              "ref_audio_path": {
+                "type": "string",
+                "description": "参考音频路径",
+                "hint": "建议填写绝对路径，例如 D:/path/to/reference_audio/sample_a_01.wav。音频时长必须在 3~10 秒之间（含 3 秒和 10 秒）。保存配置、导入候选和试听时会校验。",
+                "default": ""
+              },
+              "prompt_text": {
+                "type": "string",
+                "description": "参考音频对应文本",
+                "hint": "填写参考音频中说出的话，用于对齐音色与语气。",
+                "default": ""
+              },
+              "prompt_lang": {
+                "type": "string",
+                "description": "参考文本语言",
+                "hint": "与 prompt_text 一致的语言代码。",
+                "options": [
+                  "ja",
+                  "zh",
+                  "en",
+                  "ko"
+                ],
+                "labels": [
+                  "日语",
+                  "中文",
+                  "英语",
+                  "韩语"
+                ],
+                "default": "ja"
+              },
+              "speed_factor": {
+                "type": "float",
+                "description": "语速倍数",
+                "hint": "1.0 为原速；建议使用 1.0，不要沿用 Provider 里偏快的默认值。",
+                "slider": {
+                  "min": 0.5,
+                  "max": 2.0,
+                  "step": 0.1
+                },
+                "default": 1.0
+              }
+            }
+          }
+        },
+        "default": []
+      },
+      "default_profiles": {
+        "type": "string",
+        "description": "未匹配实例时的默认 profile ID",
+        "hint": "留空表示不启用默认 profile，回退到全局 tts.emotion_refs + Provider 默认权重。也可以填多个 profile ID（逗号分隔），按顺序选择第一个存在的。",
+        "default": ""
+      },
+      "profiles": {
+        "type": "template_list",
+        "description": "按机器人实例区分的 TTS 配置",
+        "hint": "每个条目对应一个机器人实例（self_id / 人格名）。匹配顺序：match_self_id → match_persona → default_profiles → 全局 tts.emotion_refs + Provider 默认权重。为空时行为与 v1.2.0 完全一致。参考音频文件请填写本机绝对路径；参考文本可在同目录上一级的 all.txt（每行：路径|分组|语言|文本）。",
+        "templates": {
+          "profile": {
+            "name": "机器人实例 TTS 配置",
+            "items": {
+              "id": {
+                "type": "string",
+                "description": "Profile ID",
+                "hint": "必填且唯一，例如 assistant_a、assistant_b。用于状态、WebUI 试听和日志。",
+                "default": ""
+              },
+              "name": {
+                "type": "string",
+                "description": "显示名",
+                "hint": "可选，例如：示例助手A / 示例助手B。不填时用 id。",
+                "default": ""
+              },
+              "match_self_id": {
+                "type": "list",
+                "description": "匹配机器人 self_id",
+                "hint": "AstrBot 事件/OneBot 的机器人 QQ 号列表。优先按这个匹配。",
+                "default": []
+              },
+              "match_persona": {
+                "type": "list",
+                "description": "匹配当前人格名",
+                "hint": "当前通话解析到的人格名列表（例如：示例助手A、示例助手B）。self_id 未命中时按人格名匹配。",
+                "default": []
+              },
+              "gpt_weights_path": {
+                "type": "string",
+                "description": "GPT 权重路径",
+                "hint": "本实例使用的 GPT 权重（.ckpt）。存在时在该实例通话前调用 GPT-SoVITS /set_gpt_weights 切换。",
+                "default": ""
+              },
+              "sovits_weights_path": {
+                "type": "string",
+                "description": "SoVITS 权重路径",
+                "hint": "本实例使用的 SoVITS 权重（.pth）。存在时在该实例通话前调用 GPT-SoVITS /set_sovits_weights 切换。",
+                "default": ""
+              }
+            }
+          }
+        },
+        "default": []
+      }
+    }
+  }
+}

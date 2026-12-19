@@ -1,0 +1,21 @@
+name: astrbot_plugin_qq_realtime_call
+display_name: QQ 实时语音通话
+desc: >-
+  在 Windows 桌面 QQ 的原生语音通话中，通过 WASAPI 回环采集对方语音，
+  调用 AstrBot 的 STT（支持本地 whisper_selfhost）与 LLM 生成回答，
+  再由 TTS（支持本地 GPT-SoVITS / gpt_sovits）合成并直接送回通话。
+  支持 VAD 自动断句、流式回复、逐句合成、开口打断与来电自动监听。
+short_desc: 让机器人在真实 QQ 语音通话中听、想、说
+help: >-
+  私聊使用 /voicecall help 查看命令。先配置 owner_qq、聊天窗口标题、
+  虚拟声卡输出设备和回环播放设备，再把 QQ 麦克风设为虚拟声卡的录音端。
+version: v1.5.6
+views:
+  - name: call-console
+    title: 通话控制台
+    description: 实时状态、通话对象、TTS Profile 管理、参考音频导入与试听
+author: 大肥鱼
+astrbot_version: ">=4.28,<5"
+support_platforms:
+  - aiocqhttp
+  - qq_official

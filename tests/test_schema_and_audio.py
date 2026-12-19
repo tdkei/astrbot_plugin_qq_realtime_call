@@ -1,0 +1,128 @@
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+PLUGIN_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PLUGIN_ROOT))
+
+from core.audio_io import load_audio_file, resample_audio, write_wav_int16  # noqa: E402
+from core.defaults import DEFAULT_ERROR_REPLY, DEFAULT_SYSTEM_PROMPT  # noqa: E402
+from core.qq_windows import _normalise_process_names, _normalise_space  # noqa: E402
+
+
+class SchemaTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.schema = json.loads((PLUGIN_ROOT / "_conf_schema.json").read_text(encoding="utf-8"))
+        try:
+            import yaml
+
+            cls.metadata = yaml.safe_load((PLUGIN_ROOT / "metadata.yaml").read_text(encoding="utf-8"))
+        except ImportError:  # pragma: no cover - PyYAML is part of AstrBot
+            cls.metadata = None
+
+    def test_required_plugin_files_exist(self) -> None:
+        for relative in ("main.py", "metadata.yaml", "_conf_schema.json", "requirements.txt", "README.md"):
+            self.assertTrue((PLUGIN_ROOT / relative).is_file(), relative)
+
+    def test_metadata_has_required_fields(self) -> None:
+        if self.metadata is None:
+            self.skipTest("PyYAML not installed")
+        for field in ("name", "desc", "version", "author"):
+            self.assertTrue(str(self.metadata.get(field) or "").strip(), field)
+        self.assertEqual(self.metadata["name"], "astrbot_plugin_qq_realtime_call")
+        self.assertIn("aiocqhttp", self.metadata.get("support_platforms", []))
+
+    def test_provider_defaults_and_audio_routes_present(self) -> None:
+        providers = self.schema["providers"]["items"]
+        self.assertEqual(providers["stt_provider_id"]["default"], "whisper_selfhost")
+        self.assertEqual(providers["tts_provider_id"]["default"], "gsv_tts")
+        audio = self.schema["audio"]["items"]
+        self.assertEqual(audio["capture_mode"]["default"], "loopback")
+        self.assertEqual(audio["output_device"]["default"], "CABLE Input")
+        self.assertIn("barge_in", audio)
+
+    def test_prompt_and_error_defaults_match_code(self) -> None:
+        conversation = self.schema["conversation"]["items"]
+        self.assertEqual(conversation["system_prompt"]["default"], DEFAULT_SYSTEM_PROMPT)
+        self.assertEqual(conversation["error_reply"]["default"], DEFAULT_ERROR_REPLY)
+
+    def test_windows_and_voice_message_defaults(self) -> None:
+        windows = self.schema["windows_call"]["items"]
+        self.assertTrue(windows["auto_listen"]["default"])
+        self.assertFalse(windows["auto_answer"]["default"])
+        self.assertTrue(windows["enabled"]["default"])
+        self.assertEqual(windows["allowed_callers"]["default"], [])
+        self.assertFalse(self.schema["voice_message"]["items"]["enabled"]["default"])
+
+    def test_llm_outgoing_call_tool_default_enabled(self) -> None:
+        llm_tools = self.schema["llm_tools"]["items"]
+        self.assertTrue(llm_tools["enable_outgoing_call"]["default"])
+        self.assertTrue(llm_tools["enable_hangup_call"]["default"])
+
+    def test_conversation_persona_and_memory_defaults(self) -> None:
+        conversation = self.schema["conversation"]["items"]
+        self.assertEqual(conversation["persona_mode"]["default"], "astrbot_persona")
+        self.assertTrue(conversation["include_memory"]["default"])
+
+    def test_emotion_refs_schema_fields(self) -> None:
+        tts = self.schema["tts"]["items"]
+        emotion_refs = tts["emotion_refs"]
+        self.assertEqual(emotion_refs["type"], "template_list")
+        self.assertEqual(emotion_refs["default"], [])
+        fields = emotion_refs["templates"]["emotion"]["items"]
+        for field in (
+            "name",
+            "keywords",
+            "ref_audio_path",
+            "prompt_text",
+            "prompt_lang",
+            "speed_factor",
+            "match_instances",
+        ):
+            self.assertIn(field, fields)
+        self.assertEqual(fields["match_instances"]["type"], "list")
+        self.assertEqual(fields["match_instances"]["default"], [])
+        self.assertIn("3~10", fields["ref_audio_path"]["hint"])
+        # Emotion refs now live in the shared list, not inside each profile.
+        profile_fields = tts["profiles"]["templates"]["profile"]["items"]
+        self.assertNotIn("emotion_refs", profile_fields)
+
+
+class AudioHelperTests(unittest.TestCase):
+    def test_write_and_load_wav_round_trip(self) -> None:
+        samples = (np.sin(np.linspace(0, 40, 16000)) * 12000).astype(np.int16)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "test.wav"
+            write_wav_int16(path, samples, 16000)
+            loaded, rate = load_audio_file(path)
+        self.assertEqual(rate, 16000)
+        self.assertEqual(loaded.ndim, 1)
+        self.assertAlmostEqual(float(loaded.max()), float(samples.max()) / 32768.0, places=3)
+        self.assertAlmostEqual(float(loaded.min()), float(samples.min()) / 32768.0, places=3)
+
+    def test_resample_length(self) -> None:
+        samples = np.zeros(1600, dtype=np.float32)
+        out = resample_audio(samples, 16000, 48000)
+        self.assertEqual(out.size, 4800)
+        self.assertEqual(resample_audio(samples, 16000, 16000).size, 1600)
+
+
+class WindowsHelperTests(unittest.TestCase):
+    def test_process_name_defaults(self) -> None:
+        self.assertEqual(_normalise_process_names(None), {"qq.exe", "qqnt.exe"})
+        self.assertEqual(_normalise_process_names(["QQ.exe"]), {"qq.exe"})
+
+    def test_button_name_normalisation(self) -> None:
+        self.assertEqual(_normalise_space("语音 通话"), "语音通话")
+        self.assertEqual(_normalise_space("语音-通话"), "语音通话")
+
+
+if __name__ == "__main__":
+    unittest.main()

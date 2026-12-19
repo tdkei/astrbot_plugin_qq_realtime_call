@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>QQ 实时语音通话</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>QQ 实时语音通话</h1>
+      <p class="subtle">状态每 1.5 秒刷新；所有操作使用当前 AstrBot 管理员登录态。</p>
+    </div>
+    <div class="topbar-actions">
+      <span id="connection" class="pill">连接中…</span>
+      <button id="refresh-all" type="button">刷新</button>
+    </div>
+  </header>
+
+  <div id="banner" class="banner hidden" role="alert"></div>
+
+  <main>
+    <section class="panel" id="status-section">
+      <div class="section-head">
+        <h2>实时状态</h2>
+        <span id="status-time" class="subtle"></span>
+      </div>
+      <div id="summary-grid" class="summary-grid"></div>
+      <h3>机器人实例</h3>
+      <div id="instances-list" class="instances"></div>
+      <h3>最近 20 条通话字幕</h3>
+      <div class="table-wrap">
+        <table class="subtitles">
+          <thead>
+            <tr>
+              <th>时间</th><th>说话人</th><th>对端</th><th>文本</th>
+              <th>情绪参考音频（情绪名 · 匹配实例）</th>
+            </tr>
+          </thead>
+          <tbody id="subtitles-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel" id="emotions-section">
+      <div class="section-head">
+        <h2>情绪参考音频（公共）</h2>
+        <div>
+          <button id="import-emotions" type="button">从目录导入</button>
+          <button id="add-emotion" type="button">添加情绪参考音频</button>
+        </div>
+      </div>
+      <p class="subtle">
+        情绪参考音频是公共列表：每条在“匹配实例”里可多选已有 profile（例如 assistant_a、assistant_b），未选择表示所有实例通用。
+        条目标题显示“情绪名 · 匹配实例”；同一个情绪名可以为不同实例分别配置不同的参考音频。
+      </p>
+      <div class="reference-player">
+        <audio id="reference-audio" controls preload="none"></audio>
+        <span id="reference-status" class="hint">点击条目上的“试听参考音”可直接播放原始参考音频。</span>
+      </div>
+      <div id="emotion-save-status" class="save-status subtle"></div>
+      <div id="emotion-list" class="emotion-list"></div>
+    </section>
+
+    <section class="panel" id="profiles-section">
+      <div class="section-head">
+        <h2>TTS Profile 管理</h2>
+        <div>
+          <button id="new-profile" type="button">新增 profile</button>
+        </div>
+      </div>
+      <p class="subtle">
+        匹配顺序：match_self_id → match_persona → default_profiles → Provider 默认权重；情绪参考音频由上方公共列表按“匹配实例”过滤。
+        参考音频文件名示例：sample_a_01.wav；参考文本在 ../all.txt（每行：路径|分组|语言|文本）。
+      </p>
+      <label class="field default-profile-field">
+        <span>default_profiles（默认匹配不到时使用，可填逗号分隔的多个 ID）</span>
+        <input id="default-profiles" type="text" placeholder="留空则不指定默认 profile">
+      </label>
+      <div id="save-status" class="save-status subtle"></div>
+      <div id="profile-list"></div>
+    </section>
+
+    <section class="panel" id="preview-section">
+      <div class="section-head"><h2>试听 / 测试</h2></div>
+      <p class="subtle">会按所选 profile 切换 GPT-SoVITS 权重后合成；音频只在本次响应内存中返回，不残留本地临时文件。</p>
+      <div class="preview-grid">
+        <label class="field">
+          <span>Profile</span>
+          <select id="preview-profile"></select>
+        </label>
+        <label class="field">
+          <span>情绪</span>
+          <select id="preview-emotion"></select>
+        </label>
+        <label class="field preview-text-field">
+          <span>试听文本</span>
+          <input id="preview-text" type="text" maxlength="500" value="好友，今天也辛苦了。">
+        </label>
+        <button id="preview-button" class="primary" type="button">生成并试听</button>
+      </div>
+      <div id="preview-status" class="subtle"></div>
+      <audio id="preview-audio" controls preload="auto"></audio>
+    </section>
+
+    <section class="panel" id="logs-section">
+      <div class="section-head">
+        <h2>插件日志</h2>
+        <div class="log-toolbar">
+          <select id="log-level" aria-label="日志级别筛选">
+            <option value="">全部级别</option>
+            <option value="INFO">INFO 及以上</option>
+            <option value="WARNING">WARNING 及以上</option>
+            <option value="ERROR">ERROR 及以上</option>
+          </select>
+          <input id="log-search" type="text" placeholder="筛选日志关键词…" aria-label="筛选日志关键词">
+          <button id="refresh-logs" type="button">刷新日志</button>
+        </div>
+      </div>
+      <p class="subtle">
+        本插件进程内的近期日志（内存环形缓冲，最多 1000 条；列表每 2.5 秒刷新）。包含插件启动、
+        通话、窗口监听、TTS/权重、语音消息、记忆回写和扩展页后端日志。
+      </p>
+      <div id="log-status" class="subtle"></div>
+      <div id="log-list" class="log-list" role="log" aria-live="polite"></div>
+    </section>
+  </main>
+
+  <div class="floating-save-wrap">
+    <span id="unsaved-hint" class="unsaved-hint hidden">有未保存更改</span>
+    <button id="floating-save" class="floating-save" type="button" title="保存所有更改并热重载">保存</button>
+  </div>
+
+  <div id="dialog-backdrop" class="backdrop hidden">
+    <div class="dialog" role="dialog" aria-modal="true">
+      <button id="dialog-close" class="dialog-close" type="button" aria-label="关闭">×</button>
+      <div id="dialog-content"></div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
