@@ -2,7 +2,7 @@
 
 本文件与 README「更新记录」同步；完整配置与用法见 [README.md](README.md)。
 
-## v1.5.7
+## v1.6.0
 
 - 按 AstrBot 插件规范，所有模块的 logger 统一改为 `from astrbot.api import logger`，
   不再使用标准库 logging 创建 logger、Handler 或挂载根 logger。
