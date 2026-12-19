@@ -22,7 +22,6 @@ from .core.audio_edit import (
     install_ffmpeg_package,
 )
 from .core.audio_file_picker import pick_audio_file
-from .core.log_buffer import get_log_buffer
 from .core.config_utils import cfg_get
 from .core.emotion import EmotionRegistry, strip_emotion_tags
 from .core.profile_edit import (
@@ -163,7 +162,6 @@ class CallPageApi:
                 ["POST"],
                 "通话页：用 FFmpeg 裁剪/调整参考音频",
             ),
-            ("page/logs", self.page_logs, ["POST"], "通话页：读取插件日志"),
             ("page/preview", self.page_preview, ["POST"], "通话页：试听合成"),
         )
         for suffix, handler, methods, description in routes:
@@ -755,43 +753,6 @@ class CallPageApi:
         result["bytes"] = len(data)
         result["audio_base64"] = base64.b64encode(data).decode("ascii")
         return json_response(result)
-
-    async def page_logs(self):
-        denied = self._forbidden()
-        if denied is not None:
-            return denied
-        payload, error = await self._json_body()
-        if error is not None:
-            return error
-        assert payload is not None
-        buffer = get_log_buffer()
-        if buffer is None:
-            return json_response(
-                {
-                    "entries": [],
-                    "count": 0,
-                    "total": 0,
-                    "capacity": 0,
-                    "message": "插件日志缓冲区尚未安装",
-                }
-            )
-        try:
-            limit = int(payload.get("limit") or 400)
-        except (TypeError, ValueError):
-            limit = 400
-        entries = buffer.snapshot(
-            limit=limit,
-            min_level=str(payload.get("level") or ""),
-            query=str(payload.get("query") or ""),
-        )
-        return json_response(
-            {
-                "entries": entries,
-                "count": len(entries),
-                "total": buffer.size,
-                "capacity": buffer.capacity,
-            }
-        )
 
     # -------------------------------------------------------------------- preview
     async def page_preview(self):

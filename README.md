@@ -97,9 +97,8 @@ AstrBot 和 QQ 必须在同一个 Windows 登录会话中（不能把 AstrBot �
 - **插件控制台（WebUI）**：AstrBot 插件扩展页提供实时状态、通话对象、字幕、
   Profile 管理、权重文件浏览、目录导入和试听；右下角悬浮的蓝底白字“保存”
   按钮统一保存全部更改并热重载，有未保存更改时离开会弹出确认提示。
-- **插件日志查看器**：WebUI 底部“插件日志”面板显示本插件进程内的近期日志
-  （内存环形缓冲最多 1000 条，每 2.5 秒刷新），可按级别和关键词筛选；包含
-  启动、通话、窗口监听、TTS/权重、语音消息、记忆回写及扩展页后端的日志。
+- **统一日志**：所有模块均使用 `from astrbot.api import logger`，日志由
+  AstrBot 原生日志系统统一展示。
 - **参考音频编辑（FFmpeg）**：WebUI 可按节点查看参考音频的 RMS / 峰值音量
   （dBFS），用 FFmpeg 裁剪区间、调整音量增益，结果必须为 3~10 秒；可另存为
   新文件或覆盖原文件（自动备份）。未检测到 ffmpeg 时会弹窗征得同意，再用
@@ -533,15 +532,6 @@ conversation:
   `_edit_时间戳.wav` 新文件并把路径填入该条目，也可以勾选“覆盖原文件（自动
   备份）”。编辑器里可同步修改 `prompt_text`，应用后仍需点击右下角“保存”。
   通话/监听进行中会拒绝修改参考音频（409）。
-- **插件日志面板**：WebUI 底部新增“插件日志”区域。`core/log_buffer.py`
-  用线程安全环形缓冲捕获最多 1000 条近期日志。所有插件模块统一通过
-  `from astrbot.api import logger` 记录，日志缓冲挂接 AstrBot 的插件 logger
-  （包括 `propagate=False` 的 logger）；标准库 logging 仅用于日志缓冲自身的
-  Handler / LogRecord 类型。
-  页面通过管理员鉴权 API `page/logs` 每次最多读取 500 条，可按
-  INFO/WARNING/ERROR 最低级别与关键词筛选；每行显示时间、级别、来源文件和
-  消息，异常包含 traceback，自动跟随最新日志。日志仅保存在进程内存，AstrBot
-  重启后清空；本插件热重载时复用同一内存缓冲。页面每 2.5 秒自动刷新。
 - **FFmpeg 缺失时的自动安装**：点“编辑音频”时先用 `page/ffmpeg_status` 检查
   `ffmpeg`（PATH、`QQ_CALL_FFMPEG_PATH` 或 imageio-ffmpeg 自带路径）。缺失时
   弹出确认框说明安装方式；只有点击“同意并自动安装”才会启动后台 `pip install
@@ -828,7 +818,7 @@ STT→LLM→TTS 管线的分句/打断/错误回退、配置默认值、WAV 读�
 多实例隔离/占用拒绝、UIA 文本解析、记忆回写过滤/去重/关闭开关、WebUI API
 鉴权与 profile 校验、目录导入解析、参考音频 3~10 秒时长校验、FFmpeg 节点
 音量分析与裁剪/增益编辑、Windows 原生文件选择、悬浮保存与未保存离开提示、
-插件日志缓冲与查看器、显存缓存清理、播放期间的 barge-in。当前共 213 项
+显存缓存清理、播放期间的 barge-in。当前共 208 项
 单元/集成测试。
 
 真实通话验收建议：
@@ -859,7 +849,6 @@ astrbot_plugin_qq_realtime_call/
 │   ├── audio_validation.py  # 参考音频 3~10 秒时长探测与过滤
 │   ├── audio_edit.py        # FFmpeg 节点音量分析、裁剪/增益编辑与安装器
 │   ├── audio_file_picker.py # Windows 原生打开文件对话框
-│   ├── log_buffer.py        # 插件日志内存环形缓冲 / WebUI 日志查看器来源
 │   ├── vad.py               # WebRTC/能量 VAD 与断句
 │   ├── pipeline.py          # STT→流式 LLM→逐句 TTS→播放
 │   ├── session.py           # 单通电话的音频线程与打断
@@ -1074,5 +1063,6 @@ OpenAI Whisper 与 GPT-SoVITS。社区中 Windows 桌面 QQ 通话与本地音�
 ### v1.5.7
 
 - 按 AstrBot 插件规范，所有模块的 logger 统一改为 `from astrbot.api import logger`，
-  不再使用 `logging.getLogger(__name__)` 创建标准库 logger。插件日志面板改由
-  AstrBot 插件 logger 捕获；`tts_weights` 中重复旁路输出也一并移除。
+  不再使用标准库 logging 创建 logger、Handler 或挂载根 logger。
+- 移除基于内置 logging 的插件日志缓冲与查看器（含 `page/logs` API），日志由
+  AstrBot 原生日志系统统一展示；`tts_weights` 中重复旁路输出也一并移除。

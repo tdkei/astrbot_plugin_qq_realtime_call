@@ -9,11 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class LoggerPolicyTests(unittest.TestCase):
     def production_files(self) -> list[Path]:
-        return [
-            path
-            for path in ROOT.rglob("*.py")
-            if "tests" not in path.parts and path.name != "log_buffer.py"
-        ]
+        return [path for path in ROOT.rglob("*.py") if "tests" not in path.parts]
 
     def test_logger_is_imported_from_astrbot_api(self) -> None:
         offenders: list[str] = []
@@ -28,7 +24,7 @@ class LoggerPolicyTests(unittest.TestCase):
                 offenders.append(str(path.relative_to(ROOT)))
         self.assertEqual(offenders, [])
 
-    def test_no_standard_logging_module_in_regular_modules(self) -> None:
+    def test_no_standard_logging_module_in_production_modules(self) -> None:
         offenders: list[str] = []
         for path in self.production_files():
             text = path.read_text(encoding="utf-8")

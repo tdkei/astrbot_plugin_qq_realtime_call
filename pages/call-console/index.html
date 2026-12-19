@@ -105,27 +105,6 @@
       <audio id="preview-audio" controls preload="auto"></audio>
     </section>
 
-    <section class="panel" id="logs-section">
-      <div class="section-head">
-        <h2>插件日志</h2>
-        <div class="log-toolbar">
-          <select id="log-level" aria-label="日志级别筛选">
-            <option value="">全部级别</option>
-            <option value="INFO">INFO 及以上</option>
-            <option value="WARNING">WARNING 及以上</option>
-            <option value="ERROR">ERROR 及以上</option>
-          </select>
-          <input id="log-search" type="text" placeholder="筛选日志关键词…" aria-label="筛选日志关键词">
-          <button id="refresh-logs" type="button">刷新日志</button>
-        </div>
-      </div>
-      <p class="subtle">
-        本插件进程内的近期日志（内存环形缓冲，最多 1000 条；列表每 2.5 秒刷新）。包含插件启动、
-        通话、窗口监听、TTS/权重、语音消息、记忆回写和扩展页后端日志。
-      </p>
-      <div id="log-status" class="subtle"></div>
-      <div id="log-list" class="log-list" role="log" aria-live="polite"></div>
-    </section>
   </main>
 
   <div class="floating-save-wrap">

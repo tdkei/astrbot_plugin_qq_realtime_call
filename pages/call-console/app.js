@@ -19,9 +19,6 @@ const state = {
   importPaths: { audio_dir: "", all_txt_path: "", search: "" },
   importTargets: [],
   pollBusy: false,
-  logsBusy: false,
-  lastLogSignature: "",
-  logSearchTimer: null,
 };
 
 const esc = (value) =>
@@ -1205,56 +1202,6 @@ function renderStatus(status) {
   $("status-time").textContent = `刷新于 ${new Date().toLocaleTimeString()}`;
 }
 
-function shortLoggerName(value) {
-  return String(value || "")
-    .replace(/^astrbot\.plugin\.astrbot_plugin_qq_realtime_call(?:\.|$)/, "")
-    .replace(/^astrbot_plugin_qq_realtime_call(?:\.|$)/, "")
-    .replace(/^core\./, "core.") || "plugin";
-}
-
-function renderLogs(data) {
-  const entries = Array.isArray(data.entries) ? data.entries : [];
-  const host = $("log-list");
-  const signature = entries.map((entry) =>
-    `${entry.timestamp}:${entry.level}:${entry.message}`
-  ).join("\n");
-  if (signature !== state.lastLogSignature) {
-    state.lastLogSignature = signature;
-    const oldScroll = host.scrollTop;
-    const nearBottom = host.scrollHeight - host.scrollTop - host.clientHeight < 40;
-    if (!entries.length) {
-      host.innerHTML = `<div class="empty">暂无匹配的插件日志。发生通话、试听或窗口监听等操作后再查看。</div>`;
-    } else {
-      host.innerHTML = entries.map((entry) => {
-        const level = String(entry.level || "INFO").toUpperCase();
-        const trace = entry.exception
-          ? `<pre class="log-trace">${esc(entry.exception)}</pre>`
-          : "";
-        return `<div class="log-row log-${esc(level)}"><span class="log-time">${esc(entry.time_text || "")}</span><span class="log-level">${esc(level)}</span><span class="log-source" title="${esc(entry.location || "")}">${esc(shortLoggerName(entry.logger))}</span><div class="log-message">${esc(entry.message || "")}${trace}</div></div>`;
-      }).join("");
-    }
-    host.scrollTop = nearBottom ? host.scrollHeight : oldScroll;
-  }
-  $("log-status").textContent = `显示 ${data.count ?? entries.length} 条 / 缓冲区共 ${data.total ?? entries.length} 条（容量 ${data.capacity ?? "?"}）`;
-}
-
-async function loadLogs() {
-  if (state.logsBusy) return;
-  state.logsBusy = true;
-  try {
-    const data = await apiPost("page/logs", {
-      limit: 500,
-      level: $("log-level").value,
-      query: $("log-search").value.trim(),
-    });
-    renderLogs(data);
-  } catch (error) {
-    $("log-status").textContent = `插件日志加载失败：${friendlyError(error)}`;
-  } finally {
-    state.logsBusy = false;
-  }
-}
-
 async function pollStatus() {
   if (state.pollBusy) return;
   state.pollBusy = true;
@@ -1286,7 +1233,6 @@ async function refreshAll(force = false) {
   try {
     await bootstrap();
     await pollStatus();
-    await loadLogs();
   } catch (error) {
     showBanner(`刷新失败：${friendlyError(error)}`);
   } finally {
@@ -1362,12 +1308,6 @@ function bindEvents() {
   $("preview-profile").addEventListener("change", populateEmotionOptions);
   $("preview-button").addEventListener("click", previewAudio);
   $("preview-audio").addEventListener("ended", releasePreview);
-  $("refresh-logs").addEventListener("click", loadLogs);
-  $("log-level").addEventListener("change", loadLogs);
-  $("log-search").addEventListener("input", () => {
-    clearTimeout(state.logSearchTimer);
-    state.logSearchTimer = setTimeout(loadLogs, 300);
-  });
   $("dialog-close").addEventListener("click", closeDialog);
   $("dialog-backdrop").addEventListener("click", (event) => {
     if (event.target === $("dialog-backdrop")) closeDialog();
@@ -1398,9 +1338,7 @@ async function init() {
   try {
     await bridge.ready();
     await bootstrap();
-    await loadLogs();
     setInterval(pollStatus, 1500);
-    setInterval(loadLogs, 2500);
     setInterval(updateDirtyIndicator, 500);
     updateDirtyIndicator();
   } catch (error) {

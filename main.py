@@ -27,14 +27,10 @@ from .core.llm_tools import (
     outgoing_call_tool_exposed,
     start_qq_voice_call_tool,
 )
-from .core.log_buffer import install_log_buffer
 from .core.manager import CallError, VoiceCallManager
 from .core.providers import ProviderResolutionError
 from .core.prompting import configured_include_memory, configured_persona_mode
 from .core.voice_messages import VoiceMessageService
-
-install_log_buffer()
-logger.info("[voice-call] 插件日志查看器已就绪（保留最近 1000 条内存日志）")
 
 PLUGIN_NAME = "astrbot_plugin_qq_realtime_call"
 

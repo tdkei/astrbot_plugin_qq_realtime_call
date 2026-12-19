@@ -5,8 +5,9 @@
 ## v1.5.7
 
 - 按 AstrBot 插件规范，所有模块的 logger 统一改为 `from astrbot.api import logger`，
-  不再使用 `logging.getLogger(__name__)` 创建标准库 logger。插件日志面板改由
-  AstrBot 插件 logger 捕获；`tts_weights` 中重复旁路输出也一并移除。
+  不再使用标准库 logging 创建 logger、Handler 或挂载根 logger。
+- 移除基于内置 logging 的插件日志缓冲与查看器（含 `page/logs` API），日志由
+  AstrBot 原生日志系统统一展示；`tts_weights` 中重复旁路输出也一并移除。
 
 ## v1.5.6
 

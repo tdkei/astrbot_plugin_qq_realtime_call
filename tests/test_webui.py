@@ -46,7 +46,6 @@ class PageApiRegistrationTests(unittest.TestCase):
                 f"/{webui.PLUGIN_NAME}/page/ffmpeg_install",
                 f"/{webui.PLUGIN_NAME}/page/reference_edit_analyze",
                 f"/{webui.PLUGIN_NAME}/page/reference_edit_apply",
-                f"/{webui.PLUGIN_NAME}/page/logs",
                 f"/{webui.PLUGIN_NAME}/page/preview",
             },
         )
@@ -109,20 +108,6 @@ class CallConsoleAssetTests(unittest.TestCase):
         self.assertIn("unsaved-hint", js)
         self.assertIn("position: fixed", css)
         self.assertIn(".floating-save", css)
-
-    def test_console_has_plugin_log_panel(self) -> None:
-        root = Path(__file__).resolve().parents[1] / "pages" / "call-console"
-        html = (root / "index.html").read_text(encoding="utf-8")
-        js = (root / "app.js").read_text(encoding="utf-8")
-        css = (root / "style.css").read_text(encoding="utf-8")
-        self.assertIn('id="logs-section"', html)
-        self.assertIn('id="log-list"', html)
-        self.assertIn('id="log-search"', html)
-        self.assertIn('id="log-level"', html)
-        self.assertIn('id="refresh-logs"', html)
-        self.assertIn('page/logs', js)
-        self.assertIn("loadLogs", js)
-        self.assertIn(".log-row", css)
 
     def test_tts_preview_uses_manager_session_lock(self) -> None:
         source = (
