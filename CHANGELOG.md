@@ -2,7 +2,7 @@
 
 本文件与 README「更新记录」同步；完整配置与用法见 [README.md](README.md)。
 
-## v1.8.0
+## v1.7.1
 
 - 整通记忆反思新增两个记忆插件适配：`astrbot_plugin_livingmemory`（LivingMemory）
   和 `astrbot_plugin_memory_companion`（我会牢牢记住你）。通话结束后分别使用其
