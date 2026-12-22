@@ -1469,11 +1469,10 @@ class VoiceCallManager:
                             )
                             if answer.get("clicked"):
                                 logger.info(
-                                    "[voice-call] 已自动点击接听：%s",
+                                    "[voice-call] 已自动点击接听：%s；"
+                                    "等待窗口确认接通后开始聆听",
                                     answer.get("button", ""),
                                 )
-                                if self.session is not None:
-                                    self.session.begin_listening("auto_answer")
                             else:
                                 logger.warning(
                                     "[voice-call] 自动接听失败：%s",

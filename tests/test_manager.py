@@ -288,6 +288,7 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
         call_windows: list[WindowInfo] = [
             WindowInfo(5, "语音通话", 0, 0, 100, 100)
         ]
+        window_texts = ["语音通话", "主人"]
         answered: list[int] = []
 
         def list_calls(*args, **kwargs):
@@ -301,7 +302,11 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
             patch("core.manager.resolve_provider_bundle", fake_resolve),
             patch("core.manager.VoiceCallSession", FakeSession),
             patch.object(qq_windows, "list_call_windows", side_effect=list_calls),
-            patch.object(qq_windows, "window_texts", return_value=["语音通话", "主人"]),
+            patch.object(
+                qq_windows,
+                "window_texts",
+                side_effect=lambda *args: list(window_texts),
+            ),
             patch.object(qq_windows, "answer_call", side_effect=answer),
             patch.object(qq_windows, "hangup_call", return_value={"clicked": True}),
             patch.object(qq_windows, "shutdown_ui_worker", return_value=None),
@@ -314,9 +319,18 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(manager.session)
             self.assertTrue(manager.session.started)
             self.assertEqual(answered, [5])
+            # Clicking the answer button is not enough: keep dropping frames
+            # until the call window reports that the call is connected.
+            self.assertTrue(manager.session.awaiting_answer)
+            self.assertEqual(manager.session.listening_reasons, [])
+            window_texts[:] = ["语音通话", "关闭麦克风", "屏幕共享", "挂断"]
+            for _ in range(100):
+                if not manager.session.awaiting_answer:
+                    break
+                await asyncio.sleep(0.02)
             self.assertFalse(manager.session.awaiting_answer)
             self.assertEqual(
-                manager.session.listening_reasons, ["auto_answer"]
+                manager.session.listening_reasons, ["window_text"]
             )
             session = manager.session
             call_windows.clear()

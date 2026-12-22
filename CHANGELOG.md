@@ -6,7 +6,8 @@
 
 - 外呼、来电和自动接听在等待对方接听期间不再把采集音频送入 VAD，避免 QQ
   的回铃音被误判成用户说话或触发打断。检测到 QQ 通话窗口进入通话状态后才开始
-  聆听；自动接听点击成功后立即开始，手动 `/voicecall listen` 不受影响。
+  聆听；自动接听点击成功后仍要等窗口确认接通，避免把接通瞬间的提示音误录成一句
+  用户说话；手动 `/voicecall listen` 不受影响。
 - 新增 `windows_call.wait_for_answer`（默认开启）和
   `windows_call.answer_wait_timeout_seconds`（默认 90 秒）两个配置项。界面状态
   一直无法识别时会按兜底超时开始聆听并记 warning，避免通话永久静音。

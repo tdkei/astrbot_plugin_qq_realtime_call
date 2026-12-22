@@ -630,7 +630,8 @@ conversation:
   VAD，因此 QQ 的回铃音不会触发语音段或打断。窗口监视检测到通话窗口从
   “等待对方接听 / 等待对方接受邀请 / 正在连接中 / 接通中”进入通话状态
   （出现麦克风、屏幕共享、挂断控件或通话计时，且不再有等待标记）后，才打开
-  聆听门控；自动接听点击成功后立即开始，手动 `/voicecall listen` 保持立即开始。
+  聆听门控；自动接听点击成功后仍要等窗口确认接通，避免把接通瞬间的提示音误录成一句
+  用户说话；手动 `/voicecall listen` 保持立即开始。
 - 等待接听由 `windows_call.wait_for_answer` 控制（默认开启，窗口监视关闭时
   不生效）。如果当前 QQ 的界面文本无法识别，达到
   `windows_call.answer_wait_timeout_seconds`（默认 90 秒）后会降级开始聆听并
@@ -932,7 +933,8 @@ OpenAI Whisper 与 GPT-SoVITS。社区中 Windows 桌面 QQ 通话与本地音�
 
 - 外呼、来电和自动接听在等待对方接听期间不再把采集音频送入 VAD，避免 QQ
   的回铃音被误判成用户说话或触发打断。检测到 QQ 通话窗口进入通话状态后才开始
-  聆听；自动接听点击成功后立即开始，手动 `/voicecall listen` 不受影响。
+  聆听；自动接听点击成功后仍要等窗口确认接通，避免把接通瞬间的提示音误录成一句
+  用户说话；手动 `/voicecall listen` 不受影响。
 - 新增 `windows_call.wait_for_answer`（默认开启）和
   `windows_call.answer_wait_timeout_seconds`（默认 90 秒）两个配置项。界面状态
   一直无法识别时会按兜底超时开始聆听并记 warning，避免通话永久静音。
