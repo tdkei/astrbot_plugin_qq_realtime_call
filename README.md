@@ -15,9 +15,9 @@
 
 ## 下载
 
-- **GitHub Releases**：[v1.7.1 发布页](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/tag/v1.7.1) ｜ [直接下载安装包](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/download/v1.7.1/astrbot_plugin_qq_realtime_call.zip)
+- **GitHub Releases**：[v1.7.2 发布页](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/tag/v1.7.2) ｜ [直接下载安装包](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/download/v1.7.2/astrbot_plugin_qq_realtime_call.zip)
 - **备用下载**：[123 云盘](https://1836394578.share.123pan.cn/123pan/g9JfTd-HT5dd) ｜ [夸克网盘](https://pan.quark.cn/s/cb85474e4d3e) ｜ [蓝奏云](https://wwart.lanzout.com/b01d7ht5nc)（密码：`17k6`）
-- **源码下载**：[ZIP](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.7.1.zip) ｜ [tar.gz](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.7.1.tar.gz)
+- **源码下载**：[ZIP](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.7.2.zip) ｜ [tar.gz](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.7.2.tar.gz)
 
 > **已通过 AstrBot 审核**：可在 AstrBot 插件市场直接下载。
 
@@ -88,7 +88,9 @@ AstrBot 和 QQ 必须在同一个 Windows 登录会话中（不能把 AstrBot �
   提示词，并调用 angel_memory 等记忆插件的上下文注入钩子；人格或记忆获取失败
   会自动回退，不中断通话。
 - **LLM 挂断工具**：通话中模型可以调用 `end_qq_voice_call` 结束通话；该工具
-  只在主人私聊且当前有通话时暴露。
+  只在主人私聊且当前有通话时暴露。真正挂断前会再用同一人格和上下文生成并
+  播放一次最后的告别回答，说完后才停止音频并尝试点击 QQ 挂断；手动
+  `/voicecall hangup` 命令仍然立即挂断。
 - **情绪参考音频**：支持在句首用 `[开心]` / `<emo:开心>` 标注情绪，调用
   GPT-SoVITS 时切换对应参考音频；公共列表的每条可用 `match_instances` 多选
   匹配已有实例，列表按「情绪名 · 匹配实例」显示；参考音频时长必须在 3~10 秒
@@ -296,12 +298,13 @@ llm_tools:
 - `end_qq_voice_call` 用来让模型结束正在进行的电话。AstrBot 主对话里，它只在
   当前有通话会话、调用者是 `owner_qq` 且为私聊时暴露；关闭
   `llm_tools.enable_hangup_call` 或不在通话中时，请求里会把这个工具移除。
-- 通话中的对话 LLM 只拿到 `end_qq_voice_call` 这一个工具。模型调用后，插件
-  会停止后续 TTS 并安排安全地挂断：等当前回合返回后由 `manager.hangup()`                 
-  停止音频会话、尝试点击 QQ 挂断按钮。找不到按钮时会在更大的 UIA 控件树中按
-  Name/HelpText/AutomationId 搜索（包括非 Button 控件）；仍找不到则尝试关闭
-  通话窗口来挂断。工具自身的返回值是简短的成功/失败                         
-  文本，失败不会抛未捕获异常。
+- 通话中的对话 LLM 只拿到 `end_qq_voice_call` 这一个工具。模型调用后不会马上
+  停止会话：插件用同一人格和上下文再请求一次**不带任何工具**的简短告别回答，
+  等这句回复经 TTS 播放完成后，才调用 `manager.hangup()` 停止音频会话并尝试
+  点击 QQ 挂断按钮。如果这一次生成失败或没有文字，仍会继续挂断。找不到按钮
+  时会在更大的 UIA 控件树中按 Name/HelpText/AutomationId 搜索（包括非 Button
+  控件）；仍找不到则尝试关闭通话窗口来挂断。
+- 手动 `/voicecall hangup` 不经过模型，仍然立即挂断。
 
 ### 7. TTS 情绪参考音频（公共列表，按实例多选匹配）
 
@@ -652,8 +655,8 @@ conversation:
   LLM 请求钩子（例如群聊接话）不会在电话里执行。
 - AstrBot 主对话请求经过本插件时会按条件暴露 `start_qq_voice_call` 和
   `end_qq_voice_call`；通话会话的 LLM 请求只附加 `end_qq_voice_call`。
-  挂断工具触发后不会再启动新的 LLM/TTS 回合，当前回合返回后由管理器停止
-  音频并点击 QQ 挂断。
+  挂断工具触发后会追加一次不带工具的告别生成并播放完，然后才停止音频并点击
+  QQ 挂断；这一轮告别也会正常进入会话历史和整通记忆反思。
 
 ### 通话对象、实例与 profile
 
@@ -839,13 +842,14 @@ cd <插件目录>
 
 测试覆盖：文本清理与流式切句、上下文裁剪、意图识别、VAD 状态机、流式
 STT→LLM→TTS 管线的分句/打断/错误回退、配置默认值、WAV 读写与路径音频处理、
-人格拼接与回退、记忆钩子容错、挂断工具可见性与调用、情绪标签解析与参考音频
+人格拼接与回退、记忆钩子容错、挂断工具可见性与调用、挂断前最后一次回复、
+情绪标签解析与参考音频
 选择、TTS 覆盖层失败回退、TTS profile 匹配与权重锁/缓存、结构化对端与别名、
 多实例隔离/占用拒绝、UIA 文本解析、记忆回写过滤/去重/关闭开关、整通对话反思与
 通话收尾刷新、WebUI API
 鉴权与 profile 校验、目录导入解析、参考音频 3~10 秒时长校验、FFmpeg 节点
 音量分析与裁剪/增益编辑、Windows 原生文件选择、悬浮保存与未保存离开提示、
-显存缓存清理、播放期间的 barge-in。当前共 214 项
+显存缓存清理、播放期间的 barge-in。当前共 215 项
 单元/集成测试。
 
 真实通话验收建议：
@@ -913,6 +917,13 @@ OpenAI Whisper 与 GPT-SoVITS。社区中 Windows 桌面 QQ 通话与本地音�
 ## 更新记录
 
 更新记录按版本从新到旧排列。
+
+### v1.7.2
+
+- 模型调用 `end_qq_voice_call` 后不再立刻停止语音：插件会用同一人格和上下文
+  再生成一次不提供任何工具的简短告别回答，播放完成后才挂断 QQ 通话。
+- 最后的告别会写入本轮会话历史并进入整通记忆反思；这次生成失败或为空时仍会
+  继续挂断。手动 `/voicecall hangup` 仍然立即挂断。
 
 ### v1.7.1
 

@@ -251,8 +251,9 @@ def finalize_call_system_prompt(
     if hangup_tool_available:
         parts.append(
             "【通话工具】\n"
-            "如果对方要求结束通话，请调用 end_qq_voice_call 工具；"
-            "不要在文字回答里假装已经挂断。"
+            "如果对方要求结束通话，请调用 end_qq_voice_call 工具。"
+            "调用后系统会在真正挂断前再让你生成一次最后的告别回复，"
+            "所以调用工具时不要同时输出告别话；也不要在文字里假装已经挂断。"
         )
     if persona_mode == PERSONA_MODE_ASTRBOT:
         parts.append(CALL_CONSTRAINTS_PROMPT)

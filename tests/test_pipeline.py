@@ -120,9 +120,18 @@ class FakeOverlay:
 
 
 class FakeToolLLM:
-    def __init__(self, tool_calls: list[dict], chunks: list[str] | None = None) -> None:
+    def __init__(
+        self,
+        tool_calls: list[dict],
+        chunks: list[str] | None = None,
+        farewell_chunks: list[str] | None = None,
+        farewell_error: Exception | None = None,
+    ) -> None:
         self.tool_calls = tool_calls
         self.chunks = chunks or []
+        self.farewell_chunks = farewell_chunks or []
+        self.farewell_error = farewell_error
+        self.calls: list[dict] = []
         self.func_tool = None
 
     async def text_chat_stream(
@@ -133,16 +142,31 @@ class FakeToolLLM:
         func_tool=None,
     ):
         self.func_tool = func_tool
-        for chunk in self.chunks:
-            yield FakeResponse(chunk, is_chunk=True)
-        yield FakeResponse(
-            "",
-            is_chunk=False,
-            role="tool",
-            tools_call_name=[item["name"] for item in self.tool_calls],
-            tools_call_args=[item.get("args", {}) for item in self.tool_calls],
-            tools_call_ids=[item.get("id", "") for item in self.tool_calls],
+        self.calls.append(
+            {
+                "contexts": [dict(item) for item in (contexts or [])],
+                "system_prompt": system_prompt,
+                "request_max_retries": request_max_retries,
+                "func_tool": func_tool,
+            }
         )
+        if len(self.calls) == 1:
+            for chunk in self.chunks:
+                yield FakeResponse(chunk, is_chunk=True)
+            yield FakeResponse(
+                "",
+                is_chunk=False,
+                role="tool",
+                tools_call_name=[item["name"] for item in self.tool_calls],
+                tools_call_args=[item.get("args", {}) for item in self.tool_calls],
+                tools_call_ids=[item.get("id", "") for item in self.tool_calls],
+            )
+            return
+        if self.farewell_error is not None:
+            raise self.farewell_error
+        for chunk in self.farewell_chunks:
+            yield FakeResponse(chunk, is_chunk=True)
+        yield FakeResponse("".join(self.farewell_chunks), is_chunk=False)
 
 
 def make_custom_pipeline(
@@ -394,26 +418,81 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(tts.texts, [])
             self.assertEqual(history.messages, [])
 
-    async def test_llm_hangup_tool_calls_callback_and_stops_tts(self) -> None:
+    async def test_llm_hangup_gets_one_farewell_before_actual_hangup(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             llm = FakeToolLLM(
-                [{"name": "end_qq_voice_call", "args": {}, "id": "call-1"}]
+                [{"name": "end_qq_voice_call", "args": {}, "id": "call-1"}],
+                farewell_chunks=["再见，保重。"],
             )
             hangup_calls: list[int] = []
+            events: list[str] = []
+            outcomes: list[dict] = []
+
+            async def speak(path: str, stop_event) -> bool:
+                events.append("speak")
+                return True
+
+            def request_hangup() -> None:
+                events.append("hangup")
+                hangup_calls.append(1)
+
+            pipeline, _stt, _llm, tts, _spoken, history = make_custom_pipeline(
+                tmp,
+                llm=llm,
+                llm_tools=object(),
+                speak=speak,
+                request_hangup=request_hangup,
+                on_turn_finished=outcomes.append,
+            )
+            await pipeline.handle_utterance(make_utterance())
+            self.assertEqual(hangup_calls, [1])
+            self.assertEqual(events, ["speak", "hangup"])
+            self.assertEqual(tts.texts, ["再见，保重。"])
+            self.assertEqual(len(llm.calls), 2)
+            self.assertIsNotNone(llm.calls[0]["func_tool"])
+            self.assertIsNone(llm.calls[1]["func_tool"])
+            self.assertIn(
+                "挂断前最后一次回答", llm.calls[1]["system_prompt"]
+            )
+            self.assertIn(
+                "通话即将结束", llm.calls[1]["contexts"][-1]["content"]
+            )
+            self.assertEqual(
+                history.messages,
+                [
+                    {"role": "user", "content": "你好"},
+                    {"role": "assistant", "content": "再见，保重。"},
+                ],
+            )
+            self.assertEqual(len(outcomes), 1)
+            self.assertEqual(outcomes[0]["assistant_text"], "再见，保重。")
+            self.assertTrue(outcomes[0]["completed"])
+            self.assertFalse(outcomes[0]["interrupted"])
+
+    async def test_llm_hangup_still_hangs_up_if_farewell_generation_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            llm = FakeToolLLM(
+                [{"name": "end_qq_voice_call", "args": {}, "id": "call-1"}],
+                farewell_error=RuntimeError("farewell model unavailable"),
+            )
+            hangup_calls: list[int] = []
+            outcomes: list[dict] = []
             pipeline, _stt, _llm, tts, _spoken, history = make_custom_pipeline(
                 tmp,
                 llm=llm,
                 llm_tools=object(),
                 request_hangup=lambda: hangup_calls.append(1),
+                on_turn_finished=outcomes.append,
             )
             await pipeline.handle_utterance(make_utterance())
             self.assertEqual(hangup_calls, [1])
-            self.assertIsNotNone(llm.func_tool)
             self.assertEqual(tts.texts, [])
+            self.assertEqual(len(llm.calls), 2)
             self.assertEqual(
                 history.messages,
                 [{"role": "user", "content": "你好"}],
             )
+            self.assertFalse(outcomes[0]["error"])
 
     async def test_emotion_tag_guides_tts_and_is_stripped_from_history(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

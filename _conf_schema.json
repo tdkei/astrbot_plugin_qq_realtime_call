@@ -25,7 +25,7 @@
       "enable_hangup_call": {
         "type": "bool",
         "description": "允许通话中的 LLM 挂断电话",
-        "hint": "开启后，LLM 可看到 end_qq_voice_call 工具，只能在本人的私聊会话且当前有通话时调用；关闭后通话中的 LLM 也不会获得这个工具。",
+        "hint": "开启后，LLM 可看到 end_qq_voice_call 工具，只能在本人的私聊会话且当前有通话时调用；关闭后通话中的 LLM 也不会获得这个工具。调用挂断工具后会先用同一人格再生成并播放一句最后的告别回答，然后才真正挂断。",
         "default": true
       }
     }

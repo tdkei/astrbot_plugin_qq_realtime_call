@@ -15,7 +15,12 @@ from typing import Any
 from .audio_io import write_wav_int16
 from .config_utils import as_bool, as_float, as_int, cfg_get
 from .conversation import TurnHistory
-from .defaults import DEFAULT_ERROR_REPLY, DEFAULT_SYSTEM_PROMPT
+from .defaults import (
+    DEFAULT_ERROR_REPLY,
+    DEFAULT_SYSTEM_PROMPT,
+    HANGUP_FAREWELL_REQUEST,
+    HANGUP_FAREWELL_SYSTEM_PROMPT,
+)
 from .emotion import (
     EmotionRegistry,
     EmotionTracker,
@@ -170,6 +175,7 @@ class CallPipeline:
         turn_memory_event: Any | None = None
         error_occurred = False
         completed_normally = False
+        hangup_requested = False
         stt_task: asyncio.Task[str] | None = None
 
         def cleanup_wav(task: asyncio.Task) -> None:
@@ -277,7 +283,6 @@ class CallPipeline:
                 assistant_parts.append(chunk)
                 await self._consume_stream_chunk(chunk, stop_event)
             if tool_calls:
-                hangup_requested = False
                 for call in tool_calls:
                     name = str(call.get("name") or "")
                     if name != HANGUP_TOOL_NAME:
@@ -288,21 +293,23 @@ class CallPipeline:
                     if hangup_requested:
                         continue
                     hangup_requested = True
-                    stop_event.set()
-                    logger.info("[voice-call] LLM 调用 %s，结束通话", name)
-                    if self.request_hangup is not None:
-                        try:
-                            self.request_hangup()
-                        except Exception as exc:
-                            logger.warning(
-                                "[voice-call] 触发模型挂断失败：%s", exc
-                            )
-                    else:
-                        logger.warning(
-                            "[voice-call] 缺少挂断回调，无法执行模型挂断"
-                        )
+                    logger.info(
+                        "[voice-call] LLM 调用 %s，待最后一次告别回答后结束通话",
+                        name,
+                    )
                 if hangup_requested:
-                    return
+                    # Flush any text the first pass produced before asking for
+                    # a fresh, tool-free farewell generation.
+                    if not stop_event.is_set():
+                        await self._consume_stream_chunk(
+                            "", stop_event, flush=True
+                        )
+                    await self._generate_hangup_farewell(
+                        messages=messages,
+                        system_prompt=system_prompt,
+                        assistant_parts=assistant_parts,
+                        stop_event=stop_event,
+                    )
             # Flush a final clause without terminal punctuation.
             if not stop_event.is_set():
                 await self._consume_stream_chunk("", stop_event, flush=True)
@@ -368,6 +375,60 @@ class CallPipeline:
             }
             self._emit_turn_finished(outcome)
             self._current_spoken_parts = []
+            if hangup_requested:
+                self._finish_model_hangup()
+
+    async def _generate_hangup_farewell(
+        self,
+        *,
+        messages: list[dict[str, Any]],
+        system_prompt: str,
+        assistant_parts: list[str],
+        stop_event: threading.Event,
+    ) -> None:
+        """Generate and speak one last reply before the model-requested hangup."""
+
+        followup_messages = [dict(item) for item in messages]
+        prior_text = self._clean_assistant_text(assistant_parts).strip()
+        if prior_text:
+            followup_messages.append(
+                {"role": "assistant", "content": prior_text}
+            )
+        followup_messages.append(
+            {"role": "user", "content": HANGUP_FAREWELL_REQUEST}
+        )
+        followup_system_prompt = (
+            f"{system_prompt}\n\n{HANGUP_FAREWELL_SYSTEM_PROMPT}"
+        )
+        try:
+            async for chunk in iter_llm_text(
+                self.providers.llm,
+                followup_messages,
+                followup_system_prompt,
+                request_max_retries=1,
+            ):
+                if stop_event.is_set():
+                    break
+                if not chunk:
+                    continue
+                assistant_parts.append(chunk)
+                await self._consume_stream_chunk(chunk, stop_event)
+            if not stop_event.is_set():
+                await self._consume_stream_chunk("", stop_event, flush=True)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("[voice-call] 挂断前最后一次回答生成失败：%s", exc)
+
+    def _finish_model_hangup(self) -> None:
+        callback = self.request_hangup
+        if callback is None:
+            logger.warning("[voice-call] 缺少挂断回调，无法执行模型挂断")
+            return
+        try:
+            callback()
+        except Exception as exc:
+            logger.warning("[voice-call] 触发模型挂断失败：%s", exc)
 
     async def _consume_stream_chunk(
         self,

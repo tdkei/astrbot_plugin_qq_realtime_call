@@ -9,7 +9,7 @@ short_desc: 让机器人在真实 QQ 语音通话中听、想、说
 help: >-
   私聊使用 /voicecall help 查看命令。先配置 owner_qq、聊天窗口标题、
   虚拟声卡输出设备和回环播放设备，再把 QQ 麦克风设为虚拟声卡的录音端。
-version: v1.7.1
+version: v1.7.2
 views:
   - name: call-console
     title: 通话控制台

@@ -22,6 +22,15 @@ CALL_CONSTRAINTS_PROMPT = (
     "5. 回答要先直接回应对方的问题。"
 )
 
+HANGUP_FAREWELL_SYSTEM_PROMPT = (
+    "【挂断前最后一次回答】\n"
+    "对方已经要求结束通话。现在不要再调用任何工具，"
+    "请用自然、口语化的一句简短的话向对方道别或收尾。"
+    "只输出这句话本身，不要说你已经挂断了电话。"
+)
+
+HANGUP_FAREWELL_REQUEST = "（系统提示：通话即将结束，请现在向对方简短地告个别。）"
+
 # Bound the best-effort memory-plugin hook injection so a slow retrieval never
 # blocks the voice turn indefinitely.
 MEMORY_HOOK_TIMEOUT_SECONDS = 6.0

@@ -2,6 +2,13 @@
 
 本文件与 README「更新记录」同步；完整配置与用法见 [README.md](README.md)。
 
+## v1.7.2
+
+- 模型调用 `end_qq_voice_call` 后不再立刻停止语音：插件会用同一人格和上下文
+  再生成一次不提供任何工具的简短告别回答，播放完成后才挂断 QQ 通话。
+- 最后的告别会写入本轮会话历史并进入整通记忆反思；这次生成失败或为空时仍会
+  继续挂断。手动 `/voicecall hangup` 仍然立即挂断。
+
 ## v1.7.1
 
 - 整通记忆反思新增两个记忆插件适配：`astrbot_plugin_livingmemory`（LivingMemory）
