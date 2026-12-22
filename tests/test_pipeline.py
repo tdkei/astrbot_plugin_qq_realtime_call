@@ -464,6 +464,8 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
             )
 
     async def test_prompt_manager_is_used_for_call_turn(self) -> None:
+        sentinel_event = object()
+
         class FakePromptManager:
             def __init__(self) -> None:
                 self.calls: list[dict] = []
@@ -487,6 +489,7 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
                     contexts=[{"role": "system", "content": "memorized"}],
                     prompt=current_text,
                     memory_context={"raw_memories": [{"id": "memory-1"}]},
+                    memory_event=sentinel_event,
                 )
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -516,6 +519,7 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
                 outcomes[0]["memory_context"],
                 {"raw_memories": [{"id": "memory-1"}]},
             )
+            self.assertIs(outcomes[0]["memory_event"], sentinel_event)
 
     async def test_subtitles_and_turn_outcome_are_emitted(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

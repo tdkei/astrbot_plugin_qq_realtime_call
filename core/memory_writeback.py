@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 import inspect
 import json
 from astrbot.api import logger
@@ -34,6 +35,7 @@ class TurnRecord:
     interrupted: bool = False
     error: bool = False
     memory_context: dict[str, Any] | None = None
+    memory_event: Any | None = None
 
     @classmethod
     def from_payload(cls, value: Any) -> "TurnRecord":
@@ -53,6 +55,7 @@ class TurnRecord:
                 if isinstance(raw_memory_context, dict)
                 else None
             ),
+            memory_event=payload.get("memory_event"),
         )
 
 
@@ -599,20 +602,231 @@ class MemoryWritebackService:
         )
         return str(getattr(star, "name", "") or "memory")
 
+    def _event_for_reflection(
+        self, pending: _PendingCall, record: TurnRecord
+    ) -> Any | None:
+        event = getattr(record, "memory_event", None)
+        if event is not None:
+            return event
+        if pending.snapshot is None:
+            return None
+        return build_synthetic_event(self.context, pending.snapshot, record.user_text)
+
+    @staticmethod
+    def _utc_iso(timestamp: float) -> str:
+        try:
+            value = float(timestamp or 0.0)
+            if value <= 0:
+                return ""
+            return datetime.fromtimestamp(value, tz=timezone.utc).isoformat()
+        except (TypeError, ValueError, OSError, OverflowError):
+            return ""
+
+    async def _reflect_with_livingmemory(
+        self, star: Any, pending: _PendingCall
+    ) -> str | None:
+        """Archive the call through LivingMemory and force its manual summary."""
+
+        name = str(getattr(star, "name", "") or "astrbot_plugin_livingmemory")
+        plugin = getattr(star, "star_cls", None)
+        if plugin is None:
+            return None
+        ensure_ready = getattr(plugin, "_ensure_plugin_ready", None)
+        if callable(ensure_ready):
+            try:
+                ready, message = await self._maybe_await(ensure_ready(wait=False))
+            except Exception as exc:
+                logger.debug("[voice-call] LivingMemory 就绪检查失败：%s", exc)
+                return None
+            if not ready:
+                logger.debug("[voice-call] LivingMemory 尚未就绪：%s", message)
+                return None
+        event_handler = getattr(plugin, "event_handler", None)
+        conversation_manager = getattr(
+            event_handler, "conversation_manager", None
+        )
+        if conversation_manager is None:
+            return None
+        last_event = None
+        for record in pending.records:
+            event = self._event_for_reflection(pending, record)
+            if event is None:
+                continue
+            last_event = event
+            if not getattr(event, "_lm_stored_user_content", None):
+                await self._maybe_await(
+                    conversation_manager.add_message_from_event(
+                        event=event, role="user", content=record.user_text
+                    )
+                )
+            await self._maybe_await(
+                conversation_manager.add_message_from_event(
+                    event=event, role="assistant", content=record.assistant_text
+                )
+            )
+        if last_event is None:
+            return None
+
+        # Consume the plugin's own admin summarize command so it performs its
+        # normal quality gate, dedupe, importance grading and memory indexing.
+        run_command = getattr(plugin, "_run_command", None)
+        if callable(run_command):
+            messages = run_command(last_event, "handle_summarize", write=True)
+            async for _item in messages:
+                pass
+        else:
+            command_handler = getattr(plugin, "command_handler", None)
+            summarize = getattr(command_handler, "handle_summarize", None)
+            if not callable(summarize):
+                return None
+            messages = summarize(last_event)
+            async for _item in messages:
+                pass
+        logger.info(
+            "[voice-call] 已由 LivingMemory 整通反思写入：%s（turns=%d）",
+            name,
+            len(pending.records),
+        )
+        return name
+
+    async def _reflect_with_memory_companion(
+        self, star: Any, pending: _PendingCall
+    ) -> str | None:
+        """Feed the call into Memory Companion's timeline and force its summary."""
+
+        name = str(
+            getattr(star, "name", "") or "astrbot_plugin_memory_companion"
+        )
+        plugin = getattr(star, "star_cls", None)
+        service = getattr(plugin, "service", None)
+        if service is None:
+            return None
+        initialize = getattr(service, "initialize_database", None)
+        if callable(initialize):
+            try:
+                if await self._maybe_await(initialize()) is False:
+                    return None
+            except Exception as exc:
+                logger.debug("[voice-call] Memory Companion 数据库初始化失败：%s", exc)
+                return None
+        record_visible_turn = getattr(service, "record_visible_turn", None)
+        if not callable(record_visible_turn):
+            bridge = getattr(plugin, "memory_companion", None)
+            record_visible_turn = getattr(bridge, "record_visible_turn", None)
+        identity = getattr(service, "identity", None)
+        resolve_event_context = getattr(identity, "resolve_event_context", None)
+        if not callable(record_visible_turn) or not callable(resolve_event_context):
+            return None
+
+        last_context = None
+        for record in pending.records:
+            event = self._event_for_reflection(pending, record)
+            if event is None:
+                continue
+            context = await self._maybe_await(resolve_event_context(event))
+            if context is None:
+                continue
+            last_context = context
+            message_obj = getattr(event, "message_obj", None)
+            message_id = (
+                str(getattr(context, "message_id", "") or "")
+                or str(getattr(message_obj, "message_id", "") or "")
+                or record.turn_id
+            )
+            common = {
+                "scope": str(getattr(context, "scope", "") or "private"),
+                "session_id": str(
+                    getattr(context, "session_id", "")
+                    or getattr(pending.snapshot, "umo", "")
+                ),
+                "platform": str(getattr(context, "platform", "") or ""),
+                "user_id": str(getattr(context, "user_id", "") or ""),
+                "user_name": str(getattr(context, "user_name", "") or ""),
+                "group_id": str(getattr(context, "group_id", "") or ""),
+                "message_id": message_id,
+                "source": self.source_tag,
+                "metadata": {
+                    "bot_id": str(getattr(context, "bot_id", "") or ""),
+                    "owner_bot_id": str(getattr(context, "bot_id", "") or ""),
+                    "persona_id": str(getattr(context, "persona_id", "") or ""),
+                    "platform": str(getattr(context, "platform", "") or ""),
+                    "voice_call_id": pending.call_id,
+                    "turn_id": record.turn_id,
+                },
+                "occurred_at": self._utc_iso(record.timestamp),
+            }
+            # record_visible_turn deduplicates user rows already captured by
+            # the prompt-time hook by (event_type, session, subject, message_id).
+            await self._maybe_await(
+                record_visible_turn(
+                    role="user", content=record.user_text, **common
+                )
+            )
+            await self._maybe_await(
+                record_visible_turn(
+                    role="assistant",
+                    content=record.assistant_text,
+                    **{**common, "user_name": ""},
+                )
+            )
+        if last_context is None:
+            return None
+
+        # This is the same call used by the plugin's /mcomp summarize command:
+        # bypass automatic thresholds and let its summarizer reflect immediately.
+        summarize = getattr(service, "maybe_summarize_session", None)
+        memory_id = ""
+        if callable(summarize):
+            memory_id = await self._maybe_await(
+                summarize(last_context, force=True)
+            )
+        else:
+            last_event = self._event_for_reflection(
+                pending, pending.records[-1]
+            )
+            commands = getattr(plugin, "commands", None)
+            summarize_command = getattr(commands, "summarize", None)
+            if last_event is None or not callable(summarize_command):
+                return None
+            memory_id = await self._maybe_await(summarize_command(last_event))
+        logger.info(
+            "[voice-call] 已由 Memory Companion 整通反思写入：%s"
+            "（turns=%d memory=%s）",
+            name,
+            len(pending.records),
+            memory_id or "(无新记忆)",
+        )
+        return name
+
+    async def _reflect_with_memory_plugin(
+        self, star: Any, pending: _PendingCall
+    ) -> str | None:
+        plugin_name = str(getattr(star, "name", "") or "").strip().lower()
+        if plugin_name == "astrbot_plugin_livingmemory":
+            return await self._reflect_with_livingmemory(star, pending)
+        if plugin_name == "astrbot_plugin_memory_companion":
+            return await self._reflect_with_memory_companion(star, pending)
+        return await self._try_reflect_call_with_plugin(star, pending)
+
     async def _write_call_reflection(
         self, pending: _PendingCall, *, reason: str = ""
     ) -> None:
         memory_used: list[str] = []
-        try:
-            for star in self._discover_memory_stars():
-                name = await self._try_reflect_call_with_plugin(star, pending)
-                if name and name not in memory_used:
-                    memory_used.append(name)
-        except Exception as exc:
-            self.last_error = f"memory: {exc}"
-            logger.warning(
-                "[voice-call] 整通对话记忆反思失败（不影响通话）：%s", exc
-            )
+        for star in self._discover_memory_stars():
+            try:
+                name = await self._reflect_with_memory_plugin(star, pending)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self.last_error = f"memory: {exc}"
+                logger.warning(
+                    "[voice-call] 记忆插件 %s 的整通对话反思失败（不影响通话）：%s",
+                    getattr(star, "name", "?"),
+                    exc,
+                )
+                continue
+            if name and name not in memory_used:
+                memory_used.append(name)
         logger.info(
             "[voice-call] 整通对话记忆反思完成：call=%s turns=%d plugins=%s "
             "source=%s reason=%s",

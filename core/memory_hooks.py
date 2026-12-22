@@ -25,6 +25,7 @@ class MemoryInjection:
     prompt: str
     handlers: tuple[str, ...] = ()
     memory_context: dict[str, Any] | None = None
+    event: Any | None = None
 
 
 def is_memory_plugin_metadata(
@@ -256,4 +257,5 @@ async def inject_memory_context(
         prompt=final_prompt,
         handlers=used,
         memory_context=memory_context,
+        event=event,
     )

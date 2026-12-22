@@ -35,6 +35,7 @@ class PreparedCallPrompt:
     persona_mode: str
     used_persona: bool = False
     memory_context: dict[str, Any] | None = None
+    memory_event: Any | None = None
 
 
 MemoryInjector = Callable[..., Awaitable[Any]]
@@ -136,6 +137,7 @@ class CallPromptManager:
         contexts = [dict(item) for item in history_before]
         prompt = str(current_text or "")
         memory_context: dict[str, Any] | None = None
+        memory_event: Any | None = None
         if (
             self.persona_mode == PERSONA_MODE_ASTRBOT
             and self.include_memory
@@ -163,6 +165,7 @@ class CallPromptManager:
                 injection = None
             if injection is not None:
                 try:
+                    memory_event = getattr(injection, "event", None)
                     injected_memory_context = getattr(
                         injection, "memory_context", None
                     )
@@ -198,4 +201,5 @@ class CallPromptManager:
             persona_mode=self.persona_mode,
             used_persona=self.used_persona,
             memory_context=memory_context,
+            memory_event=memory_event,
         )

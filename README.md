@@ -15,9 +15,9 @@
 
 ## 下载
 
-- **GitHub Releases**：[v1.7.0 发布页](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/tag/v1.7.0) ｜ [直接下载安装包](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/download/v1.7.0/astrbot_plugin_qq_realtime_call.zip)
+- **GitHub Releases**：[v1.8.0 发布页](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/tag/v1.8.0) ｜ [直接下载安装包](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/download/v1.8.0/astrbot_plugin_qq_realtime_call.zip)
 - **备用下载**：[123 云盘](https://1836394578.share.123pan.cn/123pan/g9JfTd-HT5dd) ｜ [夸克网盘](https://pan.quark.cn/s/cb85474e4d3e) ｜ [蓝奏云](https://wwart.lanzout.com/b01d7ht5nc)（密码：`17k6`）
-- **源码下载**：[ZIP](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.7.0.zip) ｜ [tar.gz](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.7.0.tar.gz)
+- **源码下载**：[ZIP](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.8.0.zip) ｜ [tar.gz](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.8.0.tar.gz)
 
 > **已通过 AstrBot 审核**：可在 AstrBot 插件市场直接下载。
 
@@ -116,9 +116,10 @@ AstrBot 和 QQ 必须在同一个 Windows 登录会话中（不能把 AstrBot �
   人格/记忆 umo 分开保存；多个实例只能有一个真实通话占用全局音频设备，第二个
   实例会收到明确的占用提示。
 - **通话内容回写记忆**：每轮完成的通话先异步写入 AstrBot 当前会话历史，并在
-  内存中缓冲；整通通话结束后把完整对白一次交给已安装的 `angel_memory` 反思
-  流程，由记忆插件决定写入或更新哪些长期记忆（`record_to_memory` 默认开启）。
-  空文本、错误提示、被抢话打断的半句和重复轮次不进入反思。
+  内存中缓冲；整通通话结束后把完整对白一次交给已适配的记忆插件（Angel Memory、
+  LivingMemory、我会牢牢记住你）反思，由记忆插件决定写入或更新哪些长期记忆
+  （`record_to_memory` 默认开启）。空文本、错误提示、被抢话打断的半句和重复
+  轮次不进入反思。
 - **自检**：`/voicecall selftest` 用本地 TTS 合成一句话，再用本地 STT 回听，
   验证两台本地模型和插件调用路径。
 - **语音消息备用模式**（可选、默认关闭）：QQ 语音消息 → STT → LLM → TTS →
@@ -486,23 +487,34 @@ conversation:
   电话的有效轮次，并保存每轮记忆注入返回的原始上下文（召回的长期记忆、
   memory id 映射等）。
 - **通话结束**（挂断、通话窗口关闭、会话自行停止或插件卸载）时，把整通对话
-  一次交给记忆插件。当前适配 `astrbot_plugin_angel_memory` 的 `deepmind`
-  整通反思入口：`plugin_context.get_component("deepmind")` 的
-  `_execute_async_analysis_task()`。传给它的 `historical_chat_text_override`
-  是按记忆插件自己的记录格式拼出的完整用户/助手对白，
-  `raw_memories_override` 是这通电话各轮实际召回过的长期记忆并集。由记忆插件
-  用反思模型决定新增、合并、更新、增强或删除哪些记忆，以及是否更新灵魂状态。
-- 插件不再逐轮调用 `memory_runtime.remember`，也不再逐轮触发
-  `OnAgentDoneEvent` / `OnAfterMessageSentEvent` 反思钩子。
+  一次交给已适配的记忆插件；由其自身的摘要/反思、质量评分、去重与索引流程
+  写入长期记忆：
+  - **Angel Memory**（`astrbot_plugin_angel_memory`，适配 3.4.0）：调用
+    `plugin_context.get_component("deepmind")` 的
+    `_execute_async_analysis_task()`。传给它的 `historical_chat_text_override`
+    是按该插件格式拼出的完整用户/助手对白，`raw_memories_override` 是这通电话
+    各轮实际召回过的长期记忆并集；由反思模型决定新增、合并、更新、增强或删除
+    哪些记忆，以及是否更新灵魂状态。
+  - **LivingMemory**（`astrbot_plugin_livingmemory`，适配 2.18.1）：把完整
+    用户/助手对白补入它的会话存储（通话注入已写入的用户轮次用其
+    `_lm_stored_user_content` 标记去重），再调用其 `handle_summarize` 手动总结
+    入口，由该插件完成摘要、质量门、重要性和索引流程。
+  - **我会牢牢记住你**（`astrbot_plugin_memory_companion`，适配 2.6.16）：
+    逐轮用 `record_visible_turn` 写入其时间线（与通话注入已捕获的用户消息按
+    message_id 去重），再调用 `maybe_summarize_session(force=True)` 立即触发
+    其阶段总结。
+- 本插件不再逐轮调用 `memory_runtime.remember`，也不再逐轮触发
+  `OnAgentDoneEvent` / `OnAfterMessageSentEvent` 反思钩子。LivingMemory 和
+  我会牢牢记住你 的通话中记忆注入仍可能记录原始会话/时间线，但长期记忆由上述
+  通话结束后的总结生成。
 - 不写入：空文本、纯噪声、错误提示（`conversation.error_reply`）、错误/超时
   回合、被 barge-in 打断的未完成回合，以及同一 turn_id 的重复回调。写入在
   后台任务中执行；失败只记 warning，不影响当前通话。关闭 `record_to_memory`
   后既不写会话历史，也不在通话结束后做整体记忆反思。
 - 写入的 UMO 是被呼叫机器人实例的主人和机器人私聊 umo；AstrBot 人格、记忆
   umo 与记忆 scope 均按该实例解析，不写死第一个平台。
-- 如果安装的记忆插件没有 `deepmind` 整通反思入口（当前适配
-  `astrbot_plugin_angel_memory`），通话结束时会记录 warning 并跳过长期记忆，
-  不会退回逐轮直接写入。
+- 未适配的记忆插件不会收到整通反思回写，也不会退回逐轮直接写入；通话结束时会
+  记录 warning 并跳过该插件的长期记忆。
 
 ### 11. 插件扩展页（WebUI 通话控制台）
 
@@ -668,8 +680,9 @@ conversation:
   `memory_source_tag`、turn id、profile、peer 的插件事件；同时按 `call_id`
   在内存中缓冲这轮对白和本轮记忆注入的召回上下文。
 - 通话结束时，按时间顺序拼出整通对白，连同各轮实际召回过的长期记忆并集，
-  一次交给 `angel_memory` 的 `deepmind` 反思入口；由记忆插件决定最终写入
-  哪些长期记忆。不会逐轮调用 `memory_runtime.remember`，也不会逐轮触发
+  一次交给已适配的记忆插件（Angel Memory、LivingMemory、我会牢牢记住你），
+  由记忆插件完成反思并决定最终写入哪些长期记忆。不会逐轮调用
+  `memory_runtime.remember`，也不会逐轮触发
   `OnAgentDoneEvent` → `OnAfterMessageSentEvent` 钩子。
 - 每条记录以随机 turn_id 去重，写入异步执行，失败只记 warning。
   barge-in、超时、错误回复、空/噪声文本不会进入反思。
@@ -784,8 +797,8 @@ conversation:
   不需要记忆时可关闭。
 - **通话记忆回写**：开启 `record_to_memory` 时，正常完成的每轮用户 STT 和
   助手最终回复会写入本实例主人私聊 umo 的 AstrBot 会话历史；整通通话结束后，
-  完整对白会交给已安装的 `angel_memory` 反思流程，由记忆插件写入长期记忆。
-  不希望保留时请关闭 `record_to_memory`。
+  完整对白会交给已适配的记忆插件（Angel Memory、LivingMemory、我会牢牢记住你）
+  反思并写入长期记忆。不希望保留时请关闭 `record_to_memory`。
 - 通话语音会发送给你配置的 STT/LLM/TTS Provider。默认的
   `whisper_selfhost` 和 `gsv_tts` 在本机运行；如果更换为云端 Provider，请自行
   评估隐私。
@@ -832,7 +845,7 @@ STT→LLM→TTS 管线的分句/打断/错误回退、配置默认值、WAV 读�
 通话收尾刷新、WebUI API
 鉴权与 profile 校验、目录导入解析、参考音频 3~10 秒时长校验、FFmpeg 节点
 音量分析与裁剪/增益编辑、Windows 原生文件选择、悬浮保存与未保存离开提示、
-显存缓存清理、播放期间的 barge-in。当前共 212 项
+显存缓存清理、播放期间的 barge-in。当前共 214 项
 单元/集成测试。
 
 真实通话验收建议：
@@ -900,6 +913,14 @@ OpenAI Whisper 与 GPT-SoVITS。社区中 Windows 桌面 QQ 通话与本地音�
 ## 更新记录
 
 更新记录按版本从新到旧排列。
+
+### v1.8.0
+
+- 整通记忆反思新增两个记忆插件适配：`astrbot_plugin_livingmemory`（LivingMemory）
+  和 `astrbot_plugin_memory_companion`（我会牢牢记住你）。通话结束后分别使用其
+  会话手动总结入口和阶段总结入口，由记忆插件自身完成反思与长期记忆写入。
+- 每轮记忆注入产生的合成事件会在通话期间保留，供适配器补录对白、复用
+  `message_id` 去重并触发对应插件的总结流程。
 
 ### v1.7.0
 

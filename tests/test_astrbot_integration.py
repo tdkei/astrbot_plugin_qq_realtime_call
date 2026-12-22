@@ -238,9 +238,11 @@ class AstrBotPluginHandlerTests(unittest.IsolatedAsyncioTestCase):
                 return self.adapter
 
         seen: list[tuple] = []
+        seen_events: list[object] = []
 
         async def memory_hook(event, request) -> None:
             seen.append((event.unified_msg_origin, request.session_id))
+            seen_events.append(event)
             request.system_prompt += "\nMEMORY-INJECTED"
             request.contexts.append(
                 {"role": "system", "content": "remembered preference"}
@@ -295,6 +297,7 @@ class AstrBotPluginHandlerTests(unittest.IsolatedAsyncioTestCase):
             },
         )
         self.assertEqual(result.handlers, ("test.astrbot_plugin_fake_memory.main.on_llm_request",))
+        self.assertIs(result.event, seen_events[0])
 
 
 if __name__ == "__main__":

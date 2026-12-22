@@ -66,6 +66,7 @@ class CallPromptManagerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_persona_and_memory_are_composed_in_order(self) -> None:
         calls: list[dict] = []
+        sentinel_event = object()
 
         async def injector(*, system_prompt, contexts, prompt):
             calls.append(
@@ -81,6 +82,7 @@ class CallPromptManagerTests(unittest.IsolatedAsyncioTestCase):
                 + [{"role": "user", "content": "<memory>记忆块</memory>"}],
                 prompt=prompt,
                 memory_context={"raw_memories": [{"id": "memory-1"}]},
+                event=sentinel_event,
             )
 
         manager = self.make_manager(injector=injector)
@@ -104,6 +106,7 @@ class CallPromptManagerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             prepared.memory_context, {"raw_memories": [{"id": "memory-1"}]}
         )
+        self.assertIs(prepared.memory_event, sentinel_event)
 
     async def test_default_persona_mode_does_not_use_persona_or_memory(self) -> None:
         calls = 0

@@ -2,6 +2,14 @@
 
 本文件与 README「更新记录」同步；完整配置与用法见 [README.md](README.md)。
 
+## v1.8.0
+
+- 整通记忆反思新增两个记忆插件适配：`astrbot_plugin_livingmemory`（LivingMemory）
+  和 `astrbot_plugin_memory_companion`（我会牢牢记住你）。通话结束后分别使用其
+  会话手动总结入口和阶段总结入口，由记忆插件自身完成反思与长期记忆写入。
+- 每轮记忆注入产生的合成事件会在通话期间保留，供适配器补录对白、复用
+  `message_id` 去重并触发对应插件的总结流程。
+
 ## v1.7.0
 
 - 通话记忆回写改为整通反思：每轮正常完成的通话仍会立即写入 AstrBot 会话历史，

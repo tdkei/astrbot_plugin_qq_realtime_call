@@ -13,6 +13,7 @@ from core.call_context import OwnerEventSnapshot  # noqa: E402
 from core.memory_writeback import (  # noqa: E402
     MemoryWritebackService,
     TurnRecord,
+    _PendingCall,
     filter_turn_record,
 )
 from core.peer import PeerIdentity  # noqa: E402
@@ -276,6 +277,167 @@ class MemoryWritebackTests(unittest.IsolatedAsyncioTestCase):
             [memory["id"] for memory in memories],
             ["memory-1", "memory-2", "memory-3"],
         )
+
+    async def test_livingmemory_archives_turns_and_forces_summary(self) -> None:
+        first_event = SimpleNamespace(
+            _lm_stored_user_content="第一句",
+            message_obj=SimpleNamespace(message_id="event-1"),
+        )
+        second_event = SimpleNamespace(
+            message_obj=SimpleNamespace(message_id="event-2")
+        )
+
+        class ConversationManager:
+            def __init__(self) -> None:
+                self.added: list[tuple] = []
+
+            async def add_message_from_event(self, *, event, role, content):
+                self.added.append((event, role, content))
+                return SimpleNamespace(role=role, content=content)
+
+        conversation_manager = ConversationManager()
+
+        class LivingMemoryPlugin:
+            def __init__(self) -> None:
+                self.event_handler = SimpleNamespace(
+                    conversation_manager=conversation_manager
+                )
+                self.commands: list[tuple] = []
+
+            async def _ensure_plugin_ready(self, *, wait=True):
+                return True, ""
+
+            async def _run_command(self, event, handler_name, *args, write=False):
+                self.commands.append((event, handler_name, args, write))
+                yield None
+
+        plugin = LivingMemoryPlugin()
+        star = SimpleNamespace(
+            name="astrbot_plugin_livingmemory", star_cls=plugin, activated=True
+        )
+        snapshot = OwnerEventSnapshot(umo="platform_a:FriendMessage:10001")
+        pending = _PendingCall(
+            call_id="call-1",
+            snapshot=snapshot,
+            instance_key="bot-a",
+            records=[
+                TurnRecord(
+                    turn_id="t1",
+                    user_text="第一句",
+                    assistant_text="第一答",
+                    completed=True,
+                    memory_event=first_event,
+                ),
+                TurnRecord(
+                    turn_id="t2",
+                    user_text="第二句",
+                    assistant_text="第二答",
+                    completed=True,
+                    memory_event=second_event,
+                ),
+            ],
+        )
+        service = self.make_service()
+        used = await service._reflect_with_memory_plugin(star, pending)
+        self.assertEqual(used, "astrbot_plugin_livingmemory")
+        self.assertEqual(
+            [(role, content) for _event, role, content in conversation_manager.added],
+            [
+                ("assistant", "第一答"),
+                ("user", "第二句"),
+                ("assistant", "第二答"),
+            ],
+        )
+        self.assertEqual(len(plugin.commands), 1)
+        command_event, command_name, args, write = plugin.commands[0]
+        self.assertIs(command_event, second_event)
+        self.assertEqual(command_name, "handle_summarize")
+        self.assertEqual(args, ())
+        self.assertTrue(write)
+
+    async def test_memory_companion_records_timeline_and_forces_summary(self) -> None:
+        events = [
+            SimpleNamespace(message_obj=SimpleNamespace(message_id="event-1")),
+            SimpleNamespace(message_obj=SimpleNamespace(message_id="event-2")),
+        ]
+
+        class Identity:
+            async def resolve_event_context(self, event):
+                return SimpleNamespace(
+                    scope="private",
+                    session_id="platform_a:FriendMessage:10001",
+                    platform="aiocqhttp",
+                    user_id="10001",
+                    user_name="owner",
+                    group_id="",
+                    bot_id="bot-a",
+                    persona_id="persona_a",
+                    message_id=event.message_obj.message_id,
+                )
+
+        class Service:
+            def __init__(self) -> None:
+                self.identity = Identity()
+                self.turns: list[dict] = []
+                self.summary_calls: list[tuple] = []
+
+            async def initialize_database(self):
+                return True
+
+            async def record_visible_turn(self, **kwargs):
+                self.turns.append(kwargs)
+                return f"timeline-{len(self.turns)}"
+
+            async def maybe_summarize_session(self, context, *, force=False):
+                self.summary_calls.append((context, force))
+                return "memory-1"
+
+        service_object = Service()
+        star = SimpleNamespace(
+            name="astrbot_plugin_memory_companion",
+            star_cls=SimpleNamespace(service=service_object),
+            activated=True,
+        )
+        pending = _PendingCall(
+            call_id="call-1",
+            snapshot=OwnerEventSnapshot(umo="platform_a:FriendMessage:10001"),
+            instance_key="bot-a",
+            records=[
+                TurnRecord(
+                    turn_id="t1",
+                    timestamp=10.0,
+                    user_text="第一句",
+                    assistant_text="第一答",
+                    completed=True,
+                    memory_event=events[0],
+                ),
+                TurnRecord(
+                    turn_id="t2",
+                    timestamp=11.0,
+                    user_text="第二句",
+                    assistant_text="第二答",
+                    completed=True,
+                    memory_event=events[1],
+                ),
+            ],
+        )
+        writer = self.make_service()
+        used = await writer._reflect_with_memory_plugin(star, pending)
+        self.assertEqual(used, "astrbot_plugin_memory_companion")
+        self.assertEqual(
+            [turn["role"] for turn in service_object.turns],
+            ["user", "assistant", "user", "assistant"],
+        )
+        self.assertEqual(
+            [turn["message_id"] for turn in service_object.turns],
+            ["event-1", "event-1", "event-2", "event-2"],
+        )
+        self.assertEqual(service_object.turns[0]["metadata"]["bot_id"], "bot-a")
+        self.assertEqual(
+            service_object.turns[0]["metadata"]["persona_id"], "persona_a"
+        )
+        self.assertEqual(len(service_object.summary_calls), 1)
+        self.assertTrue(service_object.summary_calls[0][1])
 
 
 if __name__ == "__main__":
