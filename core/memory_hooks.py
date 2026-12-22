@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 from astrbot.api import logger
 import time
 import uuid
@@ -23,6 +24,7 @@ class MemoryInjection:
     contexts: list[dict[str, Any]]
     prompt: str
     handlers: tuple[str, ...] = ()
+    memory_context: dict[str, Any] | None = None
 
 
 def is_memory_plugin_metadata(
@@ -237,9 +239,21 @@ async def inject_memory_context(
             "[voice-call] 记忆插件钩子已执行：%s",
             "、".join(used),
         )
+    memory_context: dict[str, Any] | None = None
+    try:
+        raw_memory_context = getattr(event, "angelmemory_context", None)
+        if isinstance(raw_memory_context, str) and raw_memory_context.strip():
+            parsed = json.loads(raw_memory_context)
+            if isinstance(parsed, dict):
+                memory_context = parsed
+        elif isinstance(raw_memory_context, dict):
+            memory_context = dict(raw_memory_context)
+    except Exception as exc:
+        logger.debug("[voice-call] 读取本轮记忆插件上下文失败：%s", exc)
     return MemoryInjection(
         system_prompt=final_system_prompt,
         contexts=[dict(item) for item in final_contexts],
         prompt=final_prompt,
         handlers=used,
+        memory_context=memory_context,
     )

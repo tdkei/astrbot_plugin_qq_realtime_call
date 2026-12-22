@@ -7,6 +7,7 @@ from astrbot.api import logger
 import re
 import sys
 import time
+import uuid
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -158,6 +159,7 @@ class VoiceCallManager:
         )
 
         self.session: VoiceCallSession | None = None
+        self._active_call_id = ""
         self.manual_session = False
         self._watcher_task: asyncio.Task | None = None
         self._lock = asyncio.Lock()
@@ -261,6 +263,10 @@ class VoiceCallManager:
             except (asyncio.CancelledError, Exception):
                 pass
         await self._stop_session(reason="plugin_shutdown")
+        try:
+            self.memory_writeback.flush_all_calls(reason="plugin_shutdown")
+        except Exception as exc:
+            logger.warning("[voice-call] 安排待处理的记忆反思失败：%s", exc)
         try:
             await self.memory_writeback.drain(timeout=5.0)
         except Exception as exc:
@@ -606,6 +612,7 @@ class VoiceCallManager:
         from .llm_tools import build_hangup_toolset
 
         key = self._selected_instance_key(instance_key)
+        call_id = uuid.uuid4().hex
         if snapshot is None:
             snapshot = self._snapshot_for_instance(key)
         state = self._ensure_instance(key, snapshot)
@@ -629,7 +636,7 @@ class VoiceCallManager:
             instance_id=key,
             peer=peer,
             on_subtitle=partial(self._on_subtitle, key),
-            on_turn_finished=partial(self._on_turn_finished, key),
+            on_turn_finished=partial(self._on_turn_finished, key, call_id),
         )
         try:
             await session.start()
@@ -638,6 +645,7 @@ class VoiceCallManager:
             logger.exception("[voice-call] 启动音频会话失败：%s", exc)
             raise CallError(f"启动通话音频会话失败：{exc}") from exc
         self.session = session
+        self._active_call_id = call_id
         self.active_instance_key = key
         self.manual_session = reason == "manual"
         state.active = True
@@ -667,24 +675,29 @@ class VoiceCallManager:
     async def _stop_session(self, reason: str = "") -> bool:
         session = self.session
         instance_key = self.active_instance_key
+        call_id = self._active_call_id
         self.session = None
+        self._active_call_id = ""
         self.active_instance_key = ""
         self.manual_session = False
         if session is None:
             return False
-        stop_task = asyncio.create_task(session.stop(reason))
         try:
-            await asyncio.shield(stop_task)
-        except asyncio.CancelledError:
-            # A watcher shutdown must not leave the audio threads alive. Let
-            # the already-started stop finish, then honour the cancellation.
+            stop_task = asyncio.create_task(session.stop(reason))
             try:
-                await stop_task
+                await asyncio.shield(stop_task)
+            except asyncio.CancelledError:
+                # A watcher shutdown must not leave the audio threads alive. Let
+                # the already-started stop finish, then honour the cancellation.
+                try:
+                    await stop_task
+                except Exception as exc:
+                    logger.exception("[voice-call] 停止会话时出错：%s", exc)
+                raise
             except Exception as exc:
                 logger.exception("[voice-call] 停止会话时出错：%s", exc)
-            raise
-        except Exception as exc:
-            logger.exception("[voice-call] 停止会话时出错：%s", exc)
+        finally:
+            self._flush_call_memory(call_id, reason)
         state = self.instances.get(instance_key)
         if state is not None:
             state.active = False
@@ -711,9 +724,11 @@ class VoiceCallManager:
         session = self.session
         if session is not None and session.closed:
             instance_key = self.active_instance_key
+            call_id = self._active_call_id
             if session.last_error:
                 self.last_error = session.last_error
             self.session = None
+            self._active_call_id = ""
             self.active_instance_key = ""
             self.manual_session = False
             state = self.instances.get(instance_key)
@@ -728,8 +743,19 @@ class VoiceCallManager:
                     state.last_error = session.last_error
             self.last_message = "session ended"
             self.last_action_at = time.time()
+            self._flush_call_memory(call_id, "session_ended")
             if not self._shutting_down:
                 self._schedule_weight_vram_cleanup()
+
+    def _flush_call_memory(self, call_id: str, reason: str) -> None:
+        if not call_id:
+            return
+        try:
+            self.memory_writeback.flush_call(call_id, reason=reason)
+        except Exception as exc:
+            logger.warning(
+                "[voice-call] 安排整通对话记忆反思失败（不影响通话收尾）：%s", exc
+            )
 
     def _schedule_weight_vram_cleanup(self) -> None:
         """Best-effort cleanup after a call switched GPT-SoVITS weights."""
@@ -1150,7 +1176,9 @@ class VoiceCallManager:
                 ),
             )
 
-    def _on_turn_finished(self, instance_key: str, outcome: dict[str, Any]) -> None:
+    def _on_turn_finished(
+        self, instance_key: str, call_id: str, outcome: dict[str, Any]
+    ) -> None:
         try:
             state = self.instances.get(instance_key)
             snapshot = (
@@ -1169,6 +1197,7 @@ class VoiceCallManager:
                 persona_name=(
                     state.last_persona_name if state is not None else ""
                 ),
+                call_id=call_id,
             )
         except Exception as exc:
             logger.warning("[voice-call] 安排记忆回写失败（不影响通话）：%s", exc)

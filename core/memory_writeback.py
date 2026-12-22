@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 from astrbot.api import logger
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any
 
 from .call_context import OwnerEventSnapshot
@@ -14,8 +16,6 @@ from .config_utils import as_bool, cfg_get
 from .defaults import DEFAULT_ERROR_REPLY
 from .memory_hooks import (
     build_synthetic_event,
-    call_memory_handler,
-    discover_memory_handlers,
     is_memory_plugin_metadata,
 )
 from .peer import PeerIdentity
@@ -33,10 +33,12 @@ class TurnRecord:
     completed: bool = False
     interrupted: bool = False
     error: bool = False
+    memory_context: dict[str, Any] | None = None
 
     @classmethod
     def from_payload(cls, value: Any) -> "TurnRecord":
         payload = value if isinstance(value, dict) else {}
+        raw_memory_context = payload.get("memory_context")
         return cls(
             turn_id=str(payload.get("turn_id") or ""),
             timestamp=float(payload.get("timestamp") or 0.0),
@@ -46,7 +48,35 @@ class TurnRecord:
             completed=bool(payload.get("completed")),
             interrupted=bool(payload.get("interrupted")),
             error=bool(payload.get("error")),
+            memory_context=(
+                dict(raw_memory_context)
+                if isinstance(raw_memory_context, dict)
+                else None
+            ),
         )
+
+
+@dataclass
+class _PendingCall:
+    call_id: str
+    records: list[TurnRecord] = field(default_factory=list)
+    snapshot: OwnerEventSnapshot | None = None
+    peer: PeerIdentity | None = None
+    instance_key: str = ""
+    profile_id: str = ""
+    persona_name: str = ""
+
+
+@dataclass
+class _ReflectionInput:
+    session_id: str
+    memory_scope: str
+    persona_name: str
+    latest_user_text: str
+    latest_assistant_text: str
+    secretary_decision: dict[str, Any] = field(default_factory=dict)
+    chat_records: list[dict[str, Any]] = field(default_factory=list)
+    memory_context: dict[str, Any] = field(default_factory=dict)
 
 
 def filter_turn_record(
@@ -85,6 +115,7 @@ class MemoryWritebackService:
         self._recorded: "OrderedDict[str, None]" = OrderedDict()
         self._max_dedupe = 2000
         self._tasks: set[asyncio.Task] = set()
+        self._pending_calls: dict[str, _PendingCall] = {}
         self.last_error = ""
 
     @property
@@ -127,8 +158,13 @@ class MemoryWritebackService:
         instance_key: str,
         profile_id: str = "",
         persona_name: str = "",
+        call_id: str = "",
     ) -> bool:
-        """Queue a background write for one completed turn."""
+        """Record one completed turn and queue its conversation-history write.
+
+        Memory-plugin writes are deferred until :meth:`flush_call` receives the
+        call-end signal, so the memory plugin can reflect on the whole call.
+        """
 
         record, reason = filter_turn_record(
             outcome,
@@ -146,6 +182,11 @@ class MemoryWritebackService:
                 "[voice-call] 跳过重复的通话回合回写：%s", record.turn_id
             )
             return False
+        pending_key = str(call_id or instance_key or "default").strip()
+        pending = self._pending_calls.get(pending_key)
+        if pending is None:
+            pending = _PendingCall(call_id=pending_key)
+            self._pending_calls[pending_key] = pending
         try:
             task = asyncio.create_task(
                 self._write_turn(
@@ -156,21 +197,70 @@ class MemoryWritebackService:
                     profile_id=profile_id,
                     persona_name=persona_name,
                 ),
-                name=f"voice-call-memory-{record.turn_id[:8]}",
+                name=f"voice-call-history-{record.turn_id[:8]}",
             )
         except RuntimeError:
-            logger.warning("[voice-call] 无法创建记忆回写任务")
+            logger.warning("[voice-call] 无法创建会话历史回写任务")
             self._recorded.pop(record.turn_id, None)
+            if not pending.records:
+                self._pending_calls.pop(pending_key, None)
             return False
+        pending.records.append(record)
+        pending.snapshot = snapshot
+        pending.peer = peer or PeerIdentity()
+        pending.instance_key = instance_key
+        pending.profile_id = profile_id
+        pending.persona_name = persona_name
         self._tasks.add(task)
         task.add_done_callback(self._on_task_done)
         logger.info(
-            "[voice-call] 已安排回写通话回合：turn=%s instance=%s source=%s",
+            "[voice-call] 已记录通话回合，待通话结束后整体反思：turn=%s call=%s "
+            "instance=%s source=%s",
             record.turn_id,
+            pending_key,
             instance_key or "(空)",
             self.source_tag,
         )
         return True
+
+    def flush_call(self, call_id: str, *, reason: str = "") -> bool:
+        """Submit the whole call transcript for one memory-plugin reflection."""
+
+        key = str(call_id or "").strip()
+        pending = self._pending_calls.pop(key, None) if key else None
+        if pending is None or not pending.records:
+            return False
+        if pending.snapshot is None or not pending.snapshot.umo:
+            logger.warning("[voice-call] 缺少主人会话快照，无法整体反思本轮通话")
+            return False
+        try:
+            task = asyncio.create_task(
+                self._write_call_reflection(pending, reason=reason),
+                name=f"voice-call-reflection-{key[:8]}",
+            )
+        except RuntimeError:
+            logger.warning("[voice-call] 无法创建整通对话反思任务")
+            self._pending_calls[key] = pending
+            return False
+        self._tasks.add(task)
+        task.add_done_callback(self._on_task_done)
+        logger.info(
+            "[voice-call] 通话结束，已安排整通对话记忆反思：call=%s turns=%d "
+            "instance=%s reason=%s source=%s",
+            key,
+            len(pending.records),
+            pending.instance_key or "(空)",
+            reason or "requested",
+            self.source_tag,
+        )
+        return True
+
+    def flush_all_calls(self, *, reason: str = "plugin_shutdown") -> int:
+        count = 0
+        for key in list(self._pending_calls):
+            if self.flush_call(key, reason=reason):
+                count += 1
+        return count
 
     def _on_task_done(self, task: asyncio.Task) -> None:
         self._tasks.discard(task)
@@ -306,162 +396,232 @@ class MemoryWritebackService:
             return await value
         return value
 
-    async def _try_explicit_memory(
-        self,
-        star: Any,
-        event: Any,
-        *,
-        record: TurnRecord,
-        peer: PeerIdentity,
-        instance_key: str,
-        profile_id: str,
-    ) -> str | None:
-        """Use a discovered memory plugin's explicit remember API if present."""
+    @staticmethod
+    def _merge_recalled_memories(records: list[TurnRecord]) -> list[dict[str, Any]]:
+        """Union the long-term memories injected during the call, by id."""
 
-        cls = getattr(star, "star_cls", None)
-        if cls is None:
-            return None
-        plugin_context = getattr(cls, "plugin_context", None)
-        runtime = getattr(cls, "memory_runtime", None)
-        get_component = getattr(plugin_context, "get_component", None)
-        if runtime is None and callable(get_component):
-            try:
-                runtime = get_component("memory_runtime")
-            except Exception:
-                runtime = None
-        remember = getattr(runtime, "remember", None) if runtime is not None else None
-        if not callable(remember):
-            return None
-        try:
-            parameters = inspect.signature(remember).parameters
-            required = {"memory_type", "judgment", "reasoning", "tags"}
-            if not required.issubset(parameters):
-                return None
-        except (TypeError, ValueError):
-            return None
+        merged: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for record in records:
+            context = record.memory_context
+            if not isinstance(context, dict):
+                continue
+            memories = context.get("raw_memories")
+            if not isinstance(memories, list):
+                continue
+            for memory in memories:
+                if not isinstance(memory, dict):
+                    continue
+                key = str(memory.get("id") or "").strip()
+                if not key:
+                    key = "fingerprint:" + json.dumps(
+                        memory, ensure_ascii=False, sort_keys=True, default=str
+                    )
+                if key in seen:
+                    continue
+                seen.add(key)
+                merged.append(memory)
+        return merged
 
-        scope = "public"
-        resolve_scope = getattr(
-            plugin_context, "resolve_memory_scope_from_event", None
+    @staticmethod
+    def _reflection_turn_payloads(pending: _PendingCall) -> list[dict[str, Any]]:
+        snapshot = pending.snapshot
+        if snapshot is None:
+            return []
+        sender_id = snapshot.sender_id or snapshot.session_id
+        sender_name = snapshot.sender_name or sender_id
+        return [
+            {
+                "session_id": snapshot.umo,
+                "timestamp": float(record.timestamp or 0.0),
+                "req": SimpleNamespace(prompt=record.user_text),
+                "resp": record.assistant_text,
+                "sender_id": sender_id,
+                "sender_name": sender_name,
+                "chat_id": snapshot.umo,
+                "sender_role": "",
+                "source": "native",
+            }
+            for record in pending.records
+        ]
+
+    @staticmethod
+    def _fallback_call_transcript(
+        pending: _PendingCall, persona_name: str
+    ) -> str:
+        snapshot = pending.snapshot
+        if snapshot is None:
+            return ""
+        sender = snapshot.sender_name or snapshot.sender_id or snapshot.session_id
+        assistant = persona_name or "助理"
+        lines: list[str] = []
+        for record in pending.records:
+            lines.append(f"[{sender}]: {record.user_text}")
+            lines.append(f"[助理: {assistant}]: {record.assistant_text}")
+        return "\n".join(lines)
+
+    def _format_call_transcript(
+        self, deepmind: Any, pending: _PendingCall, persona_name: str
+    ) -> str:
+        """Prefer the memory plugin's own transcript formatting when available."""
+
+        turns = self._reflection_turn_payloads(pending)
+        builder = getattr(deepmind, "_turns_to_chat_records", None)
+        formatter = getattr(
+            getattr(deepmind, "prompt_builder", None), "format_chat_records", None
         )
-        if callable(resolve_scope):
+        if callable(builder) and callable(formatter):
             try:
-                resolved = await self._maybe_await(resolve_scope(event))
-                if isinstance(resolved, str) and resolved.strip():
-                    scope = resolved.strip()
+                records = builder(turns, persona_name)
+                formatted = formatter(records)
+                if isinstance(formatted, (tuple, list)):
+                    text = formatted[0] if formatted else ""
+                else:
+                    text = formatted
+                if str(text or "").strip():
+                    return str(text).strip()
             except Exception as exc:
-                logger.debug("[voice-call] 解析记忆 scope 失败，使用 public：%s", exc)
+                logger.debug(
+                    "[voice-call] 记忆插件格式化整通对话失败，使用兜底格式：%s",
+                    exc,
+                )
+        return self._fallback_call_transcript(pending, persona_name)
 
-        display_name = peer.display_name or peer.qq or "未知"
-        tag = self.source_tag
-        judgment = (
-            f"[{tag}] 好友：{record.user_text}\n助手：{record.assistant_text}"
-        )
-        reasoning = (
-            f"来自 QQ 实时语音通话（来源标识：{tag}；实例：{instance_key or '未知'}；"
-            f"profile：{profile_id or 'global'}；对端：{display_name} / {peer.relation}）。"
-            "由 astrbot_plugin_qq_realtime_call 在每轮通话结束后写入。"
-        )
-        tags = [tag, "语音通话"]
-        kwargs: dict[str, Any] = {}
-        if "memory_scope" in parameters:
-            kwargs["memory_scope"] = scope
+    async def _try_reflect_call_with_plugin(
+        self, star: Any, pending: _PendingCall
+    ) -> str | None:
+        """Ask a DeepMind-style memory plugin to reflect on the whole call."""
+
+        snapshot = pending.snapshot
+        if snapshot is None or not snapshot.umo or not pending.records:
+            return None
+        star_cls = getattr(star, "star_cls", None)
+        plugin_context = getattr(star_cls, "plugin_context", None)
+        get_component = getattr(plugin_context, "get_component", None)
+        if not callable(get_component):
+            return None
         try:
-            await self._maybe_await(
-                remember(
-                    memory_type="event",
-                    judgment=judgment,
-                    reasoning=reasoning,
-                    tags=tags,
-                    **kwargs,
+            deepmind = get_component("deepmind")
+        except Exception:
+            return None
+        reflect = getattr(deepmind, "_execute_async_analysis_task", None)
+        if not callable(reflect):
+            return None
+
+        last = pending.records[-1]
+        persona_name = pending.persona_name or ""
+        memory_scope = "public"
+        event = build_synthetic_event(self.context, snapshot, last.user_text)
+        if event is not None:
+            try:
+                get_persona = getattr(
+                    plugin_context, "get_event_persona_name", None
+                )
+                if callable(get_persona):
+                    value = await self._maybe_await(get_persona(event))
+                    if str(value or "").strip():
+                        persona_name = str(value).strip()
+            except Exception as exc:
+                logger.debug("[voice-call] 反思解析会话人格失败：%s", exc)
+            try:
+                resolve_scope = getattr(
+                    plugin_context, "resolve_memory_scope_from_event", None
+                )
+                if callable(resolve_scope):
+                    value = await self._maybe_await(resolve_scope(event))
+                    if str(value or "").strip():
+                        memory_scope = str(value).strip()
+            except Exception as exc:
+                logger.debug("[voice-call] 反思解析记忆 scope 失败：%s", exc)
+        if memory_scope == "public":
+            try:
+                resolve_scope_sync = getattr(
+                    plugin_context, "resolve_memory_scope", None
+                )
+                if callable(resolve_scope_sync):
+                    value = resolve_scope_sync(
+                        snapshot.umo, persona_name=persona_name
+                    )
+                    value = await self._maybe_await(value)
+                    if str(value or "").strip():
+                        memory_scope = str(value).strip()
+            except Exception as exc:
+                logger.debug("[voice-call] 反思解析记忆 scope 失败：%s", exc)
+
+        transcript = self._format_call_transcript(
+            deepmind, pending, persona_name
+        )
+        if not transcript.strip():
+            logger.warning("[voice-call] 整通对话内容为空，跳过记忆反思")
+            return None
+        memory_context = (
+            dict(last.memory_context)
+            if isinstance(last.memory_context, dict)
+            else {}
+        )
+        memory_context.setdefault("session_id", snapshot.umo)
+        if not isinstance(memory_context.get("memory_id_mapping"), dict):
+            memory_context["memory_id_mapping"] = {}
+        memories = self._merge_recalled_memories(pending.records)
+        reflection_input = _ReflectionInput(
+            session_id=snapshot.umo,
+            memory_scope=memory_scope,
+            persona_name=persona_name,
+            latest_user_text=last.user_text,
+            latest_assistant_text=last.assistant_text,
+            memory_context=memory_context,
+        )
+        try:
+            result = await self._maybe_await(
+                reflect(
+                    reflection_input,
+                    historical_chat_text_override=transcript,
+                    raw_memories_override=memories,
                 )
             )
         except Exception as exc:
             logger.warning(
-                "[voice-call] 记忆插件 %s 的显式 remember 失败，将回退钩子：%s",
+                "[voice-call] 记忆插件 %s 的整通对话反思失败：%s",
                 getattr(star, "name", "?"),
                 exc,
             )
             return None
+        if not result:
+            logger.warning(
+                "[voice-call] 记忆插件 %s 的整通对话反思未成功完成，跳过本次记忆写入",
+                getattr(star, "name", "?"),
+            )
+            return None
         logger.info(
-            "[voice-call] 已通过显式 remember 写入记忆插件 %s（来源=%s，turn=%s）",
+            "[voice-call] 已由记忆插件反思整通对话并写入：%s（turns=%d）",
             getattr(star, "name", "?"),
-            tag,
-            record.turn_id,
+            len(pending.records),
         )
-        return str(getattr(star, "name", "") or "")
+        return str(getattr(star, "name", "") or "memory")
 
-    async def _run_memory_hooks(
-        self,
-        event: Any,
-        *,
-        record: TurnRecord,
-        skip_plugin_names: set[str],
-    ) -> list[str]:
-        """Fallback: dispatch memory plugins' on_agent_done / after sent hooks."""
-
+    async def _write_call_reflection(
+        self, pending: _PendingCall, *, reason: str = ""
+    ) -> None:
+        memory_used: list[str] = []
         try:
-            from astrbot.core.agent.message import Message
-            from astrbot.core.agent.run_context import ContextWrapper
-            from astrbot.core.astr_agent_runtime.context import AstrAgentContext
-            from astrbot.core.provider.entities import LLMResponse, ProviderRequest
-            from astrbot.core.star.star import star_map
-            from astrbot.core.star.star_handler import EventType
+            for star in self._discover_memory_stars():
+                name = await self._try_reflect_call_with_plugin(star, pending)
+                if name and name not in memory_used:
+                    memory_used.append(name)
         except Exception as exc:
-            logger.warning("[voice-call] 缺少记忆钩子依赖，跳过钩子回写：%s", exc)
-            return []
-
-        try:
-            request = ProviderRequest(
-                prompt=(
-                    f"[memory_source_tag={self.source_tag}]\n"
-                    f"{record.user_text}"
-                ),
-                session_id=str(getattr(event, "unified_msg_origin", "") or ""),
-                contexts=[],
+            self.last_error = f"memory: {exc}"
+            logger.warning(
+                "[voice-call] 整通对话记忆反思失败（不影响通话）：%s", exc
             )
-            event.set_extra("provider_request", request)
-            event.set_extra("memory_source_tag", self.source_tag)
-            event.set_extra("voice_call_turn_id", record.turn_id)
-            run_context = ContextWrapper(
-                context=AstrAgentContext(context=self.context, event=event),
-                messages=[Message(role="assistant", content=record.assistant_text)],
-            )
-            response = LLMResponse(
-                role="assistant",
-                completion_text=record.assistant_text,
-            )
-        except Exception as exc:
-            logger.warning("[voice-call] 构造记忆钩子参数失败：%s", exc)
-            return []
-
-        used: list[str] = []
-        for hook_type, args in (
-            (EventType.OnAgentDoneEvent, (run_context, response)),
-            (EventType.OnAfterMessageSentEvent, ()),
-        ):
-            try:
-                handlers = discover_memory_handlers(hook_type)
-            except Exception as exc:
-                logger.warning("[voice-call] 无法发现记忆钩子 %s：%s", hook_type, exc)
-                continue
-            for handler in handlers:
-                metadata = star_map.get(handler.handler_module_path)
-                plugin_name = str(getattr(metadata, "name", "") or "")
-                if plugin_name in skip_plugin_names:
-                    continue
-                try:
-                    await call_memory_handler(handler, event, *args)
-                    if plugin_name and plugin_name not in used:
-                        used.append(plugin_name)
-                except Exception as exc:
-                    logger.warning(
-                        "[voice-call] 记忆钩子 %s.%s 失败，已跳过：%s",
-                        plugin_name or handler.handler_module_path,
-                        handler.handler_name,
-                        exc,
-                    )
-        return used
+        logger.info(
+            "[voice-call] 整通对话记忆反思完成：call=%s turns=%d plugins=%s "
+            "source=%s reason=%s",
+            pending.call_id,
+            len(pending.records),
+            "、".join(memory_used) or "none",
+            self.source_tag,
+            reason or "requested",
+        )
 
     async def _write_turn(
         self,
@@ -485,41 +645,8 @@ class MemoryWritebackService:
         except Exception as exc:
             logger.warning("[voice-call] 会话历史回写异常：%s", exc)
 
-        memory_used: list[str] = []
-        try:
-            event = build_synthetic_event(self.context, snapshot, record.user_text)
-            if event is None:
-                logger.warning("[voice-call] 无法构造记忆回写事件，已跳过记忆写入")
-            else:
-                explicit_names: set[str] = set()
-                for star in self._discover_memory_stars():
-                    name = await self._try_explicit_memory(
-                        star,
-                        event,
-                        record=record,
-                        peer=peer,
-                        instance_key=instance_key,
-                        profile_id=profile_id,
-                    )
-                    if name:
-                        explicit_names.add(name)
-                        memory_used.append(name)
-                hook_names = await self._run_memory_hooks(
-                    event,
-                    record=record,
-                    skip_plugin_names=explicit_names,
-                )
-                for name in hook_names:
-                    if name not in memory_used:
-                        memory_used.append(name)
-        except Exception as exc:
-            self.last_error = f"memory: {exc}"
-            logger.warning("[voice-call] 写入记忆插件失败（不影响通话）：%s", exc)
-
         logger.info(
-            "[voice-call] 通话回合回写完成：turn=%s history=%s memory_plugins=%s source=%s",
+            "[voice-call] 通话会话历史回写完成：turn=%s history=%s",
             record.turn_id,
             "ok" if history_ok else "skipped/failed",
-            "、".join(memory_used) or "none",
-            self.source_tag,
         )

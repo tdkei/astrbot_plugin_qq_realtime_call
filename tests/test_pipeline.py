@@ -486,16 +486,19 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
                     system_prompt="PERSONA + MEMORY",
                     contexts=[{"role": "system", "content": "memorized"}],
                     prompt=current_text,
+                    memory_context={"raw_memories": [{"id": "memory-1"}]},
                 )
 
         with tempfile.TemporaryDirectory() as tmp:
             manager = FakePromptManager()
             llm = FakeLLM(["好。"])
+            outcomes: list[dict] = []
             pipeline, _stt, _llm, _tts, _spoken, history = make_custom_pipeline(
                 tmp,
                 llm=llm,
                 llm_tools=object(),
                 prompt_manager=manager,
+                on_turn_finished=outcomes.append,
             )
             await pipeline.handle_utterance(make_utterance())
             self.assertEqual(manager.calls[0]["current_text"], "你好")
@@ -509,6 +512,10 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
                 ],
             )
             self.assertEqual(history.messages[-1]["role"], "assistant")
+            self.assertEqual(
+                outcomes[0]["memory_context"],
+                {"raw_memories": [{"id": "memory-1"}]},
+            )
 
     async def test_subtitles_and_turn_outcome_are_emitted(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

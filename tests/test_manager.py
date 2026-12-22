@@ -129,6 +129,46 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(session.closed)
             self.assertIsNone(manager.session)
 
+    async def test_call_end_flushes_the_whole_call_once(self) -> None:
+        manager = self.make_manager()
+        snapshot = OwnerEventSnapshot(
+            umo="platform_a:FriendMessage:10001",
+            platform_id="platform_a",
+            platform_name="aiocqhttp",
+            session_id="10001",
+            self_id="bot-a",
+            sender_id="10001",
+            sender_name="owner",
+        )
+        manager._ensure_instance("bot-a", snapshot)
+        manager._last_owner_instance_key = "bot-a"
+        with (
+            patch("core.manager.resolve_provider_bundle", fake_resolve),
+            patch("core.manager.VoiceCallSession", FakeSession),
+            patch.object(
+                manager.memory_writeback, "flush_call", return_value=True
+            ) as flush,
+        ):
+            await manager.start_manual_listen(self_id="bot-a")
+            session = manager.session
+            assert session is not None
+            call_id = manager._active_call_id
+            session.kwargs["on_turn_finished"](
+                {
+                    "turn_id": "call-turn-1",
+                    "timestamp": 1.0,
+                    "user_text": "你好",
+                    "assistant_text": "你好呀",
+                    "completed": True,
+                    "interrupted": False,
+                    "error": False,
+                }
+            )
+            self.assertIn(call_id, manager.memory_writeback._pending_calls)
+            await manager.stop_session("test")
+            flush.assert_called_once_with(call_id, reason="test")
+        await asyncio.sleep(0)
+
     async def test_outgoing_dials_then_starts_session(self) -> None:
         manager = self.make_manager()
         window = WindowInfo(7, "语音通话", 0, 0, 100, 100)

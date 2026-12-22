@@ -80,6 +80,7 @@ class CallPromptManagerTests(unittest.IsolatedAsyncioTestCase):
                 contexts=contexts
                 + [{"role": "user", "content": "<memory>记忆块</memory>"}],
                 prompt=prompt,
+                memory_context={"raw_memories": [{"id": "memory-1"}]},
             )
 
         manager = self.make_manager(injector=injector)
@@ -100,6 +101,9 @@ class CallPromptManagerTests(unittest.IsolatedAsyncioTestCase):
             prepared.system_prompt.index(CALL_CONSTRAINTS_PROMPT),
         )
         self.assertTrue(prepared.used_persona)
+        self.assertEqual(
+            prepared.memory_context, {"raw_memories": [{"id": "memory-1"}]}
+        )
 
     async def test_default_persona_mode_does_not_use_persona_or_memory(self) -> None:
         calls = 0
@@ -220,4 +224,3 @@ class OwnerEventSnapshotTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

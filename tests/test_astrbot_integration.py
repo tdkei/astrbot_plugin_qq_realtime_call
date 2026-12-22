@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -210,81 +211,6 @@ class AstrBotPluginHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("start_qq_voice_call", names)
         self.assertIn("end_qq_voice_call", names)
 
-    async def test_memory_hook_fallback_receives_completed_turn(self) -> None:
-        from astrbot.core.star.star_handler import EventType
-
-        from astrbot_plugin_qq_realtime_call.core.memory_writeback import (
-            MemoryWritebackService,
-            TurnRecord,
-        )
-
-        seen: list[tuple] = []
-
-        async def hook(event, *args) -> None:
-            seen.append((event, args))
-
-        handler = SimpleNamespace(
-            handler_module_path="test.fake_memory.main",
-            handler_name="hook",
-            handler=hook,
-        )
-
-        class FakeEvent:
-            def __init__(self) -> None:
-                self.unified_msg_origin = "platform_a:FriendMessage:10001"
-                self.extras = {}
-
-            def set_extra(self, key, value) -> None:
-                self.extras[key] = value
-
-            def get_extra(self, key, default=None):
-                return self.extras.get(key, default)
-
-        def discover(event_type):
-            if event_type == EventType.OnAgentDoneEvent:
-                return [handler]
-            if event_type == EventType.OnAfterMessageSentEvent:
-                return [handler]
-            return []
-
-        service = MemoryWritebackService(
-            object(), {"conversation": {"memory_source_tag": "phone-test"}}
-        )
-        record = TurnRecord(
-            turn_id="turn-hook",
-            user_text="好友你好",
-            assistant_text="你好，好友。",
-            completed=True,
-        )
-        event = FakeEvent()
-        with (
-            patch(
-                "astrbot_plugin_qq_realtime_call.core.memory_writeback.discover_memory_handlers",
-                side_effect=discover,
-            ),
-            patch(
-                "astrbot.core.astr_agent_runtime.context.AstrAgentContext",
-                side_effect=lambda **kwargs: SimpleNamespace(**kwargs),
-            ),
-            patch(
-                "astrbot.core.agent.run_context.ContextWrapper",
-                side_effect=lambda **kwargs: SimpleNamespace(**kwargs),
-            ),
-        ):
-            _used = await service._run_memory_hooks(
-                event, record=record, skip_plugin_names=set()
-            )
-        self.assertEqual(len(seen), 2)
-        request = event.extras["provider_request"]
-        self.assertIn("[memory_source_tag=phone-test]", request.prompt)
-        self.assertIn("好友你好", request.prompt)
-        first_args = seen[0][1]
-        self.assertEqual(len(first_args), 2)
-        run_context, response = first_args
-        self.assertEqual(response.completion_text, "你好，好友。")
-        self.assertIn("你好，好友。", str(run_context.messages))
-        self.assertEqual(len(seen[1][1]), 0)
-
     async def test_memory_hook_gets_synthetic_owner_event_and_request(self) -> None:
         from astrbot_plugin_qq_realtime_call.core.call_context import (
             OwnerEventSnapshot,
@@ -318,6 +244,12 @@ class AstrBotPluginHandlerTests(unittest.IsolatedAsyncioTestCase):
             request.system_prompt += "\nMEMORY-INJECTED"
             request.contexts.append(
                 {"role": "system", "content": "remembered preference"}
+            )
+            event.angelmemory_context = json.dumps(
+                {
+                    "raw_memories": [{"id": "memory-1", "judgment": "偏好"}],
+                    "memory_id_mapping": {"1": "memory-1"},
+                }
             )
 
         handler = SimpleNamespace(
@@ -354,6 +286,13 @@ class AstrBotPluginHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(
             {"role": "system", "content": "remembered preference"},
             result.contexts,
+        )
+        self.assertEqual(
+            result.memory_context,
+            {
+                "raw_memories": [{"id": "memory-1", "judgment": "偏好"}],
+                "memory_id_mapping": {"1": "memory-1"},
+            },
         )
         self.assertEqual(result.handlers, ("test.astrbot_plugin_fake_memory.main.on_llm_request",))
 

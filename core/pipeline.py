@@ -166,6 +166,7 @@ class CallPipeline:
         spoken_parts: list[str] = []
         self._current_spoken_parts = spoken_parts
         turn_user_text = ""
+        turn_memory_context: dict[str, Any] = {}
         error_occurred = False
         completed_normally = False
         stt_task: asyncio.Task[str] | None = None
@@ -230,6 +231,11 @@ class CallPipeline:
                         current_text=transcript,
                         hangup_tool_available=bool(self.llm_tools),
                     )
+                    prepared_memory_context = getattr(
+                        prepared, "memory_context", None
+                    )
+                    if isinstance(prepared_memory_context, dict):
+                        turn_memory_context = prepared_memory_context
                     system_prompt = str(prepared.system_prompt or system_prompt)
                     prepared_messages = [
                         dict(item) for item in (prepared.contexts or [])
@@ -353,6 +359,7 @@ class CallPipeline:
                 ),
                 "interrupted": bool(stop_event.is_set()),
                 "error": bool(error_occurred),
+                "memory_context": turn_memory_context,
             }
             self._emit_turn_finished(outcome)
             self._current_spoken_parts = []

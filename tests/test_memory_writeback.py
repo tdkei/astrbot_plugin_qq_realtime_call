@@ -5,6 +5,7 @@ import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -160,55 +161,121 @@ class MemoryWritebackTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cid, "cid-1")
         self.assertEqual(event_id, "voice-call-turn-1")
 
-    async def test_explicit_remember_gets_source_tag_and_both_texts(self) -> None:
-        calls: list[dict] = []
+    async def test_turns_wait_for_call_end_then_reflect_as_one_transcript(self) -> None:
+        reflections: list[tuple] = []
 
-        class Runtime:
-            async def remember(
+        class FakeDeepMind:
+            async def _execute_async_analysis_task(
                 self,
-                memory_type: str,
-                judgment: str,
-                reasoning: str,
-                tags: list[str],
-                is_active: bool = False,
-                strength=None,
-                memory_scope: str = "public",
+                reflection_input,
+                historical_chat_text_override="",
+                raw_memories_override=None,
             ):
-                calls.append(
-                    {
-                        "memory_type": memory_type,
-                        "judgment": judgment,
-                        "reasoning": reasoning,
-                        "tags": tags,
-                        "memory_scope": memory_scope,
-                    }
+                reflections.append(
+                    (
+                        reflection_input,
+                        historical_chat_text_override,
+                        list(raw_memories_override or []),
+                    )
                 )
-                return "memory-1"
+                return True
 
-        runtime = Runtime()
-        plugin_context = SimpleNamespace(
-            get_component=lambda name: runtime if name == "memory_runtime" else None
-        )
+        deepmind = FakeDeepMind()
+
+        class PluginContext:
+            async def get_event_persona_name(self, event):
+                return "persona_a"
+
+            async def resolve_memory_scope_from_event(self, event):
+                return "scope_a"
+
+            def get_component(self, name):
+                return deepmind if name == "deepmind" else None
+
         star = SimpleNamespace(
-            name="fake_memory_plugin",
+            name="astrbot_plugin_angel_memory",
             activated=True,
-            star_cls=SimpleNamespace(plugin_context=plugin_context),
+            star_cls=SimpleNamespace(plugin_context=PluginContext()),
         )
-        service = self.make_service(memory_source_tag="phone-test")
-        used = await service._try_explicit_memory(
-            star,
-            object(),
-            record=TurnRecord.from_payload(outcome()),
-            peer=PeerIdentity(qq="10001", display_name="好友", relation="owner"),
-            instance_key="bot-a",
-            profile_id="assistant_a",
+        context = SimpleNamespace(get_all_stars=lambda: [star])
+        service = RecordingService(
+            context, {"conversation": {"record_to_memory": True}}
         )
-        self.assertEqual(used, "fake_memory_plugin")
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0]["tags"][0], "phone-test")
-        self.assertIn("好友今天过得怎么样？", calls[0]["judgment"])
-        self.assertIn("今天也辛苦了，好友。", calls[0]["judgment"])
-        self.assertEqual(calls[0]["memory_scope"], "public")
+        snapshot = OwnerEventSnapshot(
+            umo="platform_a:FriendMessage:10001",
+            platform_id="platform_a",
+            platform_name="aiocqhttp",
+            session_id="10001",
+            self_id="bot-a",
+            sender_id="10001",
+            sender_name="owner",
+        )
+        kwargs = {
+            "snapshot": snapshot,
+            "peer": PeerIdentity(qq="10001", relation="owner"),
+            "instance_key": "bot-a",
+            "call_id": "call-1",
+        }
+        first = outcome(
+            turn_id="turn-1",
+            timestamp=10.0,
+            user_text="第一句",
+            assistant_text="第一答",
+            memory_context={
+                "raw_memories": [
+                    {"id": "memory-1", "judgment": "甲"},
+                    {"id": "memory-2", "judgment": "乙"},
+                ],
+                "memory_id_mapping": {"1": "memory-1"},
+            },
+        )
+        second = outcome(
+            turn_id="turn-2",
+            timestamp=11.0,
+            user_text="第二句",
+            assistant_text="第二答",
+            memory_context={
+                "raw_memories": [
+                    {"id": "memory-2", "judgment": "乙"},
+                    {"id": "memory-3", "judgment": "丙"},
+                ],
+                "core_topic": "本次通话话题",
+            },
+        )
+
+        self.assertTrue(service.schedule_turn(first, **kwargs))
+        self.assertTrue(service.schedule_turn(second, **kwargs))
+        await asyncio.sleep(0.01)
+        self.assertEqual(service.calls, ["turn-1", "turn-2"])
+        self.assertEqual(reflections, [])  # no per-turn memory write
+        self.assertEqual(len(service._pending_calls["call-1"].records), 2)
+
+        with patch("core.memory_writeback.build_synthetic_event", return_value=object()):
+            self.assertTrue(service.flush_call("call-1", reason="hangup"))
+            self.assertFalse(service.flush_call("call-1", reason="hangup"))
+            await service.drain(timeout=1.0)
+        await service.drain(timeout=1.0)
+
+        self.assertEqual(len(reflections), 1)
+        reflection_input, transcript, memories = reflections[0]
+        self.assertEqual(
+            reflection_input.session_id, "platform_a:FriendMessage:10001"
+        )
+        self.assertEqual(reflection_input.persona_name, "persona_a")
+        self.assertEqual(reflection_input.memory_scope, "scope_a")
+        self.assertEqual(reflection_input.latest_user_text, "第二句")
+        self.assertEqual(reflection_input.latest_assistant_text, "第二答")
+        self.assertEqual(
+            reflection_input.memory_context["core_topic"], "本次通话话题"
+        )
+        self.assertEqual(reflection_input.memory_context["memory_id_mapping"], {})
+        self.assertLess(transcript.index("第一句"), transcript.index("第二句"))
+        self.assertIn("第一答", transcript)
+        self.assertIn("第二答", transcript)
+        self.assertEqual(
+            [memory["id"] for memory in memories],
+            ["memory-1", "memory-2", "memory-3"],
+        )
 
 
 if __name__ == "__main__":
