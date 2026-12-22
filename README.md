@@ -899,32 +899,160 @@ OpenAI Whisper 与 GPT-SoVITS。社区中 Windows 桌面 QQ 通话与本地音�
 
 ## 更新记录
 
-### v1.0.1
+更新记录按版本从新到旧排列。
 
-- 修复本地 Whisper 并发转写导致的崩溃：为 `openai_whisper_selfhost` 模型
-  安装进程内串行推理锁；被取消或超时的识别任务不再提前删除仍在读取的临时
-  WAV，避免同一模型上并发执行 `transcribe` 触发 `torch_cpu.dll` 访问冲突。
+### v1.7.0
 
-### v1.0.2
+- 通话记忆回写改为整通反思：每轮正常完成的通话仍会立即写入 AstrBot 会话历史，
+  但不再逐轮调用记忆插件的 `remember`。整通通话结束后，把按时间排序的完整
+  对白和本轮实际召回过的长期记忆并集，一次交给
+  `astrbot_plugin_angel_memory` 的 `deepmind` 反思入口，由记忆插件完成反思并
+  写入长期记忆。挂断、通话窗口关闭、会话自行停止和插件卸载都会触发收尾。
+- 记忆注入时保存各轮召回上下文，供整通反思合并反馈；整通反思失败只记
+  warning，不影响通话。没有 `deepmind` 整通反思入口的记忆插件不会再退回
+  逐轮直接写入。
 
-- 主动拨打 QQ 语音通话成功后不再发送聊天提示，拨号失败仍会正常提示错误。
+### v1.6.2
 
-### v1.1.0
+- 修复 AstrBot 重启后的首通来电可能使用全局默认人格的问题：通过 QQ
+  通话窗口所属进程确认的机器人实例，现在会从已连接的 aiocqhttp 平台实例补全
+  对应 UMO，再解析人格与记忆；缺少主人会话快照时也不再借用全局默认人格，
+  避免跨实例串用。
 
-- 新增 LLM 工具 `start_qq_voice_call`，允许机器人自行决定拨打主人的 QQ 语音
-  通话；默认开启，可在插件设置 `llm_tools.enable_outgoing_call` 中关闭。
+### v1.6.1
 
-### v1.2.0
+- 移除了错误的支持平台：QQ 官方机器人没有语音通话功能。
 
-- 通话中的 LLM 改为优先使用 AstrBot 当前会话人格，并可在人格模式下尝试注入
-  记忆插件（如 `angel_memory`）的 LLM 请求上下文；新增
-  `conversation.persona_mode`（默认 `astrbot_persona`）与
-  `conversation.include_memory`，人格或记忆获取失败自动回退且不中断通话。
-- 新增通话 LLM 工具 `end_qq_voice_call`（`llm_tools.enable_hangup_call`，
-  默认开启）：只在主人私聊且通话进行中暴露；调用后停止后续 TTS 并安全挂断。
-- 新增 `tts.emotion_refs` 情绪参考音频配置和 GPT-SoVITS 覆盖层：支持
-  `[开心]` / `<emo:开心>` 标签、关键词兜底与默认回退；标签会被剥离，不朗读
-  也不进入历史。支持参考音频路径校验、失败回退 Provider 默认参数。
+### v1.6.0
+
+- 按 AstrBot 插件规范，所有模块的 logger 统一改为 `from astrbot.api import logger`，
+  不再使用标准库 logging 创建 logger、Handler 或挂载根 logger。
+- 移除基于内置 logging 的插件日志缓冲与查看器（含 `page/logs` API），日志由
+  AstrBot 原生日志系统统一展示；`tts_weights` 中重复旁路输出也一并移除。
+
+### v1.5.6
+
+- 修复“机器人只会不回答、挂不断 QQ 电话”：通话窗口的 UIA 树可能超过旧
+  1200 节点上限，或挂断控件不是 ButtonControl / 名称不在旧列表中。现在改为
+  广度优先搜索最多 6000 节点，挂断时额外用 Name/HelpText/AutomationId 及
+  非 Button 控件兜底，最后以关闭通话窗口作为兜底。
+
+### v1.5.5
+
+- 修复多实例来电“检测不到”：来电窗口 UIA 文本没有 self_id 且空私聊事件
+  没到时，插件会按通话窗口所属 QQ 进程打开的本账号数据文件匹配 profile
+  self_id（来源 `window_process`）。此前会误报无法确认实例并跳过自动监听；
+  此为 VAD 之前的实例定位，若仍无法确认才等事件和跳过。
+
+### v1.5.4
+
+- 修复“TTS 已合成但没有语音输出”：此前 LLM/TTS 合成期间的任何 VAD 开口事件
+  都会取消当前回合，GPT-SoVITS 服务端仍能完成并留下合成日志，但客户端已经
+  把结果丢掉。现在 `barge_in` 只在助手音频真正播放时生效；合成期间的新说话
+  排队，等当前回复播完再处理。
+
+### v1.5.3
+
+- GPT-SoVITS 在切换 profile 权重后会把旧模型缓存留在显存，`/set_*_weights`
+  并未释放。现在通话结束或 WebUI 试听结束且权重发生过切换时，会在没有活动
+  会话时自动调用 `/control?command=restart`，按已保存的当前 profile 权重
+  重启 API，清理旧的显存缓存；重启失败只记 warning，不阻断下一次通话。
+
+### v1.5.2
+
+- 修复多实例来电归属：窗口 UI 文本没有 self_id 时，不再直接用主人最近私聊
+  的实例下判断；多实例会短暂等待 QQ/SnowLuma 来电时发给被叫账号的空私聊
+  事件，用事件的 self_id 锁定被叫实例（来源 `call_invite_event`），最多等
+  约 6 秒，超时才回退原逻辑；若命中 profile 但还没有主人私聊快照，也会等待
+  该事件补全 persona umo。这样连续给两个 bot 打电话不会再串用对方的人格/
+  语音 profile。
+
+### v1.5.1
+
+- 修复 WebUI 试听与来电并发的问题：试听合成现在持有 manager 的会话锁并再次
+  检查 is_active，避免试听切换权重/合成期间来电刚好启动，导致两个 TTS 请求
+  同时进入 GPT-SoVITS 而把音频服务卡住。
+- 日志缓冲安装现在也会挂接已存在、`propagate=False` 的插件子模块 logger，
+  让通话会话、监听和回写日志都能出现在插件日志面板。
+
+### v1.5.0
+
+- WebUI 底部新增“插件日志”面板：内存环形缓冲最多 1000 条，捕获标准 logger
+  与 AstrBot 插件 logger 日志；可按级别/关键词筛选，显示时间、级别、来源、
+  消息和 traceback，每 2.5 秒自动刷新并跟随最新日志。
+- 新增 `core/log_buffer.py`、`page/logs` 管理员鉴权 API 和日志缓冲测试；
+  日志只保存在进程内存。
+
+### v1.4.3
+
+- 修复 `VoiceCallSession` 构造时漏掉 `self.prompt_manager` 赋值的问题：此前新建
+  通话会话在启动阶段报 `'VoiceCallSession' object has no attribute 'prompt_manager'`，
+  导致外呼失败、来电无法进入 AI 会话。现在构造时先把 prompt manager 存入
+  实例并传给 pipeline，新增真实构造路径的回归测试。
+
+### v1.4.2
+
+- 删除情绪区、Profile 区原有的保存按钮，改为页面右下角固定悬浮的蓝底白字
+  “保存”按钮（按钮文字只有“保存”），点击统一保存所有 profile / 公共情绪
+  参考音频 / default_profiles 更改并热重载。
+- 增加未保存状态跟踪：编辑后按钮旁显示“有未保存更改”；关闭、刷新或离开页面
+  时触发浏览器 `beforeunload` 离开确认。页面右上角“刷新”在有任何未保存修改
+  时也会弹出确认框，可选择放弃更改并刷新或取消。
+
+### v1.4.1
+
+- 新增 Windows 原生参考音频选择：WebUI 参考音频路径改为只读输入框 +
+  “选择文件…”按钮；点击后在 AstrBot 所在 Windows 桌面弹出系统自带的打开
+  文件窗口（当前目录/文件预填、音频格式过滤），选择后自动填入路径并显示时长
+  校验结果，取消不改动原路径。
+- 新增 `page/reference_pick_file` / `page/reference_pick_status` API 与
+  `core/audio_file_picker.py`；文件窗口在后台线程运行，前端轮询结果，避免阻塞
+  或超时。已有输入路径字段仍保留为只读展示，不再需要手工输入。
+
+### v1.4.0
+
+- 新增参考音频编辑：WebUI 每条情绪参考音频增加“编辑音频”，用 FFmpeg 解码并
+  显示逐节点 RMS/峰值 dBFS 柱状图和数值表；可设起点/终点、音量增益、同步
+  `prompt_text`，通过 FFmpeg 裁剪并调整音量；默认生成新文件，或覆盖原文件并
+  自动备份。选区结果仍强制 3~10 秒。
+- 新增 FFmpeg 可用性检查和经用户同意的自动安装流程：缺失时弹窗，同意后在
+  当前 AstrBot Python 环境后台 `pip install imageio-ffmpeg` 并轮询安装状态。
+- 新增 `page/ffmpeg_status`、`page/ffmpeg_install`、
+  `page/reference_edit_analyze`、`page/reference_edit_apply` 及
+  `core/audio_edit.py`，并补充 FFmpeg 编辑与安装器测试。
+
+### v1.3.4
+
+- 情绪参考音频条目新增“试听参考音”按钮和独立播放器：直接播放原始参考音频，
+  不经过 TTS、不切换权重；显示时长与 3~10 秒合规状态。新增管理员鉴权 API
+  `page/reference_audio`。
+
+### v1.3.3
+
+- 修复深色模式下 WebUI 部分输入框、复选框和原生控件被 AstrBot Bridge 的
+  `color-scheme: dark` 内联样式染黑的问题：页面固定使用浅色配色，并用
+  `!important` 覆盖根 color-scheme，同时显式设置文本/数字输入、下拉、文本域、
+  placeholders、option、checkbox 和 audio 的浅色样式。
+
+### v1.3.2
+
+- 参考音频新增长度限制：必须在 3~10 秒之间（含边界）。保存配置时校验；目录
+  导入显示候选时长并禁用不合规项；试听拒绝不合规参考音频；实际通话开始时会
+  忽略已存在但时长不合规的条目并记录 warning。
+- 将 4 条超限参考音频（生气、傲娇、温柔、害羞）替换为同目录内 3~10 秒的
+  合规音频，并同步 prompt_text。
+
+### v1.3.1
+
+- 情绪参考音频改为公共列表：每条新增 `match_instances` 多选字段，可从已有
+  `tts.profiles` 实例中选择多个（也可留空表示所有实例通用）；按当前实例
+  过滤实际可用的情绪参考音频。`tts.profiles[].emotion_refs` 已废弃并从 schema
+  移除，旧配置仍兼容读取，插件扩展页会迁移旧条目。
+- 插件扩展页新增顶层「情绪参考音频（公共）」编辑区：每条显示「情绪名 · 匹配
+  实例」，提供已有实例的多选复选框；目录导入时可选择这批条目的匹配实例；
+  字幕的“情绪参考音频”列改为显示情绪名与匹配实例。
+- 保存校验新增：`match_instances` 必须指向已有 profile、同一实例下情绪名
+  不得重复（不同实例可各自复用「开心」等名称）、无效/重复匹配项会阻止保存。
 
 ### v1.3.0
 
@@ -950,155 +1078,29 @@ OpenAI Whisper 与 GPT-SoVITS。社区中 Windows 桌面 QQ 通话与本地音�
   `conversation.record_to_memory` 与 `conversation.memory_source_tag`，过滤
   错误、空/噪声、barge-in 半句和重复轮次；写入失败不影响通话。
 
-### v1.3.1
+### v1.2.0
 
-- 情绪参考音频改为公共列表：每条新增 `match_instances` 多选字段，可从已有
-  `tts.profiles` 实例中选择多个（也可留空表示所有实例通用）；按当前实例
-  过滤实际可用的情绪参考音频。`tts.profiles[].emotion_refs` 已废弃并从 schema
-  移除，旧配置仍兼容读取，插件扩展页会迁移旧条目。
-- 插件扩展页新增顶层「情绪参考音频（公共）」编辑区：每条显示「情绪名 · 匹配
-  实例」，提供已有实例的多选复选框；目录导入时可选择这批条目的匹配实例；
-  字幕的“情绪参考音频”列改为显示情绪名与匹配实例。
-- 保存校验新增：`match_instances` 必须指向已有 profile、同一实例下情绪名
-  不得重复（不同实例可各自复用「开心」等名称）、无效/重复匹配项会阻止保存。
+- 通话中的 LLM 改为优先使用 AstrBot 当前会话人格，并可在人格模式下尝试注入
+  记忆插件（如 `angel_memory`）的 LLM 请求上下文；新增
+  `conversation.persona_mode`（默认 `astrbot_persona`）与
+  `conversation.include_memory`，人格或记忆获取失败自动回退且不中断通话。
+- 新增通话 LLM 工具 `end_qq_voice_call`（`llm_tools.enable_hangup_call`，
+  默认开启）：只在主人私聊且通话进行中暴露；调用后停止后续 TTS 并安全挂断。
+- 新增 `tts.emotion_refs` 情绪参考音频配置和 GPT-SoVITS 覆盖层：支持
+  `[开心]` / `<emo:开心>` 标签、关键词兜底与默认回退；标签会被剥离，不朗读
+  也不进入历史。支持参考音频路径校验、失败回退 Provider 默认参数。
 
-### v1.3.2
+### v1.1.0
 
-- 参考音频新增长度限制：必须在 3~10 秒之间（含边界）。保存配置时校验；目录
-  导入显示候选时长并禁用不合规项；试听拒绝不合规参考音频；实际通话开始时会
-  忽略已存在但时长不合规的条目并记录 warning。
-- 将 4 条超限参考音频（生气、傲娇、温柔、害羞）替换为同目录内 3~10 秒的
-  合规音频，并同步 prompt_text。
+- 新增 LLM 工具 `start_qq_voice_call`，允许机器人自行决定拨打主人的 QQ 语音
+  通话；默认开启，可在插件设置 `llm_tools.enable_outgoing_call` 中关闭。
 
-### v1.3.3
+### v1.0.2
 
-- 修复深色模式下 WebUI 部分输入框、复选框和原生控件被 AstrBot Bridge 的
-  `color-scheme: dark` 内联样式染黑的问题：页面固定使用浅色配色，并用
-  `!important` 覆盖根 color-scheme，同时显式设置文本/数字输入、下拉、文本域、
-  placeholders、option、checkbox 和 audio 的浅色样式。
+- 主动拨打 QQ 语音通话成功后不再发送聊天提示，拨号失败仍会正常提示错误。
 
-### v1.3.4
+### v1.0.1
 
-- 情绪参考音频条目新增“试听参考音”按钮和独立播放器：直接播放原始参考音频，
-  不经过 TTS、不切换权重；显示时长与 3~10 秒合规状态。新增管理员鉴权 API
-  `page/reference_audio`。
-
-### v1.4.0
-
-- 新增参考音频编辑：WebUI 每条情绪参考音频增加“编辑音频”，用 FFmpeg 解码并
-  显示逐节点 RMS/峰值 dBFS 柱状图和数值表；可设起点/终点、音量增益、同步
-  `prompt_text`，通过 FFmpeg 裁剪并调整音量；默认生成新文件，或覆盖原文件并
-  自动备份。选区结果仍强制 3~10 秒。
-- 新增 FFmpeg 可用性检查和经用户同意的自动安装流程：缺失时弹窗，同意后在
-  当前 AstrBot Python 环境后台 `pip install imageio-ffmpeg` 并轮询安装状态。
-- 新增 `page/ffmpeg_status`、`page/ffmpeg_install`、
-  `page/reference_edit_analyze`、`page/reference_edit_apply` 及
-  `core/audio_edit.py`，并补充 FFmpeg 编辑与安装器测试。
-
-### v1.4.1
-
-- 新增 Windows 原生参考音频选择：WebUI 参考音频路径改为只读输入框 +
-  “选择文件…”按钮；点击后在 AstrBot 所在 Windows 桌面弹出系统自带的打开
-  文件窗口（当前目录/文件预填、音频格式过滤），选择后自动填入路径并显示时长
-  校验结果，取消不改动原路径。
-- 新增 `page/reference_pick_file` / `page/reference_pick_status` API 与
-  `core/audio_file_picker.py`；文件窗口在后台线程运行，前端轮询结果，避免阻塞
-  或超时。已有输入路径字段仍保留为只读展示，不再需要手工输入。
-
-### v1.4.2
-
-- 删除情绪区、Profile 区原有的保存按钮，改为页面右下角固定悬浮的蓝底白字
-  “保存”按钮（按钮文字只有“保存”），点击统一保存所有 profile / 公共情绪
-  参考音频 / default_profiles 更改并热重载。
-- 增加未保存状态跟踪：编辑后按钮旁显示“有未保存更改”；关闭、刷新或离开页面
-  时触发浏览器 `beforeunload` 离开确认。页面右上角“刷新”在有任何未保存修改
-  时也会弹出确认框，可选择放弃更改并刷新或取消。
-
-### v1.4.3
-
-- 修复 `VoiceCallSession` 构造时漏掉 `self.prompt_manager` 赋值的问题：此前新建
-  通话会话在启动阶段报 `'VoiceCallSession' object has no attribute 'prompt_manager'`，
-  导致外呼失败、来电无法进入 AI 会话。现在构造时先把 prompt manager 存入
-  实例并传给 pipeline，新增真实构造路径的回归测试。
-
-### v1.5.0
-
-- WebUI 底部新增“插件日志”面板：内存环形缓冲最多 1000 条，捕获标准 logger
-  与 AstrBot 插件 logger 日志；可按级别/关键词筛选，显示时间、级别、来源、
-  消息和 traceback，每 2.5 秒自动刷新并跟随最新日志。
-- 新增 `core/log_buffer.py`、`page/logs` 管理员鉴权 API 和日志缓冲测试；
-  日志只保存在进程内存。
-
-### v1.5.1
-
-- 修复 WebUI 试听与来电并发的问题：试听合成现在持有 manager 的会话锁并再次
-  检查 is_active，避免试听切换权重/合成期间来电刚好启动，导致两个 TTS 请求
-  同时进入 GPT-SoVITS 而把音频服务卡住。
-- 日志缓冲安装现在也会挂接已存在、`propagate=False` 的插件子模块 logger，
-  让通话会话、监听和回写日志都能出现在插件日志面板。
-
-### v1.5.2
-
-- 修复多实例来电归属：窗口 UI 文本没有 self_id 时，不再直接用主人最近私聊
-  的实例下判断；多实例会短暂等待 QQ/SnowLuma 来电时发给被叫账号的空私聊
-  事件，用事件的 self_id 锁定被叫实例（来源 `call_invite_event`），最多等
-  约 6 秒，超时才回退原逻辑；若命中 profile 但还没有主人私聊快照，也会等待
-  该事件补全 persona umo。这样连续给两个 bot 打电话不会再串用对方的人格/
-  语音 profile。
-
-### v1.5.3
-
-- GPT-SoVITS 在切换 profile 权重后会把旧模型缓存留在显存，`/set_*_weights`
-  并未释放。现在通话结束或 WebUI 试听结束且权重发生过切换时，会在没有活动
-  会话时自动调用 `/control?command=restart`，按已保存的当前 profile 权重
-  重启 API，清理旧的显存缓存；重启失败只记 warning，不阻断下一次通话。
-
-### v1.5.4
-
-- 修复“TTS 已合成但没有语音输出”：此前 LLM/TTS 合成期间的任何 VAD 开口事件
-  都会取消当前回合，GPT-SoVITS 服务端仍能完成并留下合成日志，但客户端已经
-  把结果丢掉。现在 `barge_in` 只在助手音频真正播放时生效；合成期间的新说话
-  排队，等当前回复播完再处理。
-
-### v1.5.5
-
-- 修复多实例来电“检测不到”：来电窗口 UIA 文本没有 self_id 且空私聊事件
-  没到时，插件会按通话窗口所属 QQ 进程打开的本账号数据文件匹配 profile
-  self_id（来源 `window_process`）。此前会误报无法确认实例并跳过自动监听；
-  此为 VAD 之前的实例定位，若仍无法确认才等事件和跳过。
-
-### v1.5.6
-
-- 修复“机器人只会不回答、挂不断 QQ 电话”：通话窗口的 UIA 树可能超过旧
-  1200 节点上限，或挂断控件不是 ButtonControl / 名称不在旧列表中。现在改为
-  广度优先搜索最多 6000 节点，挂断时额外用 Name/HelpText/AutomationId 及
-  非 Button 控件兜底，最后以关闭通话窗口作为兜底。
-
-### v1.6.0
-
-- 按 AstrBot 插件规范，所有模块的 logger 统一改为 `from astrbot.api import logger`，
-  不再使用标准库 logging 创建 logger、Handler 或挂载根 logger。
-- 移除基于内置 logging 的插件日志缓冲与查看器（含 `page/logs` API），日志由
-  AstrBot 原生日志系统统一展示；`tts_weights` 中重复旁路输出也一并移除。
-
-### v1.6.1
-
-- 移除了错误的支持平台：QQ 官方机器人没有语音通话功能。
-
-### v1.6.2
-
-- 修复 AstrBot 重启后的首通来电可能使用全局默认人格的问题：通过 QQ
-  通话窗口所属进程确认的机器人实例，现在会从已连接的 aiocqhttp 平台实例补全
-  对应 UMO，再解析人格与记忆；缺少主人会话快照时也不再借用全局默认人格，
-  避免跨实例串用。
-
-### v1.7.0
-
-- 通话记忆回写改为整通反思：每轮正常完成的通话仍会立即写入 AstrBot 会话历史，
-  但不再逐轮调用记忆插件的 `remember`。整通通话结束后，把按时间排序的完整
-  对白和本轮实际召回过的长期记忆并集，一次交给
-  `astrbot_plugin_angel_memory` 的 `deepmind` 反思入口，由记忆插件完成反思并
-  写入长期记忆。挂断、通话窗口关闭、会话自行停止和插件卸载都会触发收尾。
-- 记忆注入时保存各轮召回上下文，供整通反思合并反馈；整通反思失败只记
-  warning，不影响通话。没有 `deepmind` 整通反思入口的记忆插件不会再退回
-  逐轮直接写入。
+- 修复本地 Whisper 并发转写导致的崩溃：为 `openai_whisper_selfhost` 模型
+  安装进程内串行推理锁；被取消或超时的识别任务不再提前删除仍在读取的临时
+  WAV，避免同一模型上并发执行 `transcribe` 触发 `torch_cpu.dll` 访问冲突。
