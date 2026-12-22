@@ -108,6 +108,25 @@ class SessionProfileTests(unittest.IsolatedAsyncioTestCase):
             self.assertIs(session.pipeline.prompt_manager, session.prompt_manager)
             session._playback_executor.close()
 
+    async def test_voice_call_session_gates_vad_until_answer(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            session = VoiceCallSession(
+                providers=SimpleNamespace(tts=None, stt=None, llm=None),
+                config={"tts": {}, "audio": {}},
+                loop=asyncio.get_running_loop(),
+                data_dir=temp,
+                reason="outgoing",
+                wait_for_answer=True,
+            )
+            self.assertTrue(session.awaiting_answer)
+            self.assertIs(session.capture.gate, session._listening_gate)
+            self.assertFalse(session.capture.gate.is_set())
+            self.assertTrue(session.begin_listening("test"))
+            self.assertFalse(session.awaiting_answer)
+            self.assertTrue(session.capture.gate.is_set())
+            self.assertFalse(session.begin_listening("duplicate"))
+            session._playback_executor.close()
+
     async def test_shared_emotion_refs_are_filtered_to_the_matched_instance(
         self,
     ) -> None:

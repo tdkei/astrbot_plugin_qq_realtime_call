@@ -15,9 +15,9 @@
 
 ## 下载
 
-- **GitHub Releases**：[v1.7.2 发布页](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/tag/v1.7.2) ｜ [直接下载安装包](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/download/v1.7.2/astrbot_plugin_qq_realtime_call.zip)
+- **GitHub Releases**：[v1.7.3 发布页](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/tag/v1.7.3) ｜ [直接下载安装包](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/download/v1.7.3/astrbot_plugin_qq_realtime_call.zip)
 - **备用下载**：[123 云盘](https://1836394578.share.123pan.cn/123pan/g9JfTd-HT5dd) ｜ [夸克网盘](https://pan.quark.cn/s/cb85474e4d3e) ｜ [蓝奏云](https://wwart.lanzout.com/b01d7ht5nc)（密码：`17k6`）
-- **源码下载**：[ZIP](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.7.2.zip) ｜ [tar.gz](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.7.2.tar.gz)
+- **源码下载**：[ZIP](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.7.3.zip) ｜ [tar.gz](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.7.3.tar.gz)
 
 > **已通过 AstrBot 审核**：可在 AstrBot 插件市场直接下载。
 
@@ -626,6 +626,15 @@ conversation:
 ### 语音识别
 
 - 采集到 `audio.sample_rate`（默认 16 kHz）单声道 PCM。
+- 外呼、来电和自动接听在等待对方接听时仍会打开采集设备，但采集帧不会送入
+  VAD，因此 QQ 的回铃音不会触发语音段或打断。窗口监视检测到通话窗口从
+  “等待对方接听 / 等待对方接受邀请 / 正在连接中 / 接通中”进入通话状态
+  （出现麦克风、屏幕共享、挂断控件或通话计时，且不再有等待标记）后，才打开
+  聆听门控；自动接听点击成功后立即开始，手动 `/voicecall listen` 保持立即开始。
+- 等待接听由 `windows_call.wait_for_answer` 控制（默认开启，窗口监视关闭时
+  不生效）。如果当前 QQ 的界面文本无法识别，达到
+  `windows_call.answer_wait_timeout_seconds`（默认 90 秒）后会降级开始聆听并
+  记录 warning；也可关闭 `wait_for_answer` 恢复旧行为。
 - 连续检测到 `speech_start_ms` 的语音后认为开口，触发可选打断。
 - 静音达到 `silence_ms` 或单句达到 `max_utterance_seconds` 后，把整句写成临时
   WAV（结束后立即删除），传给 AstrBot STT Provider 的 `get_text()`。
@@ -843,13 +852,14 @@ cd <插件目录>
 测试覆盖：文本清理与流式切句、上下文裁剪、意图识别、VAD 状态机、流式
 STT→LLM→TTS 管线的分句/打断/错误回退、配置默认值、WAV 读写与路径音频处理、
 人格拼接与回退、记忆钩子容错、挂断工具可见性与调用、挂断前最后一次回复、
+接听前 VAD 门控、QQ 通话状态文字识别、
 情绪标签解析与参考音频
 选择、TTS 覆盖层失败回退、TTS profile 匹配与权重锁/缓存、结构化对端与别名、
 多实例隔离/占用拒绝、UIA 文本解析、记忆回写过滤/去重/关闭开关、整通对话反思与
 通话收尾刷新、WebUI API
 鉴权与 profile 校验、目录导入解析、参考音频 3~10 秒时长校验、FFmpeg 节点
 音量分析与裁剪/增益编辑、Windows 原生文件选择、悬浮保存与未保存离开提示、
-显存缓存清理、播放期间的 barge-in。当前共 215 项
+显存缓存清理、播放期间的 barge-in。当前共 220 项
 单元/集成测试。
 
 真实通话验收建议：
@@ -917,6 +927,15 @@ OpenAI Whisper 与 GPT-SoVITS。社区中 Windows 桌面 QQ 通话与本地音�
 ## 更新记录
 
 更新记录按版本从新到旧排列。
+
+### v1.7.3
+
+- 外呼、来电和自动接听在等待对方接听期间不再把采集音频送入 VAD，避免 QQ
+  的回铃音被误判成用户说话或触发打断。检测到 QQ 通话窗口进入通话状态后才开始
+  聆听；自动接听点击成功后立即开始，手动 `/voicecall listen` 不受影响。
+- 新增 `windows_call.wait_for_answer`（默认开启）和
+  `windows_call.answer_wait_timeout_seconds`（默认 90 秒）两个配置项。界面状态
+  一直无法识别时会按兜底超时开始聆听并记 warning，避免通话永久静音。
 
 ### v1.7.2
 

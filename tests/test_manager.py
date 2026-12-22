@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core import qq_windows  # noqa: E402
 from core.call_context import OwnerEventSnapshot  # noqa: E402
-from core.manager import VoiceCallManager  # noqa: E402
+from core.manager import VoiceCallManager, detect_call_window_state  # noqa: E402
 from core.qq_windows import WindowInfo  # noqa: E402
 
 
@@ -27,12 +27,23 @@ class FakeSession:
         self.call_hwnd = kwargs.get("call_hwnd")
         self.closed = False
         self.started = False
+        self.started_at = 0.0
         self.stop_reasons: list[str] = []
         self.last_error = ""
+        self.awaiting_answer = bool(kwargs.get("wait_for_answer"))
+        self.listening_reasons: list[str] = []
         FakeSession.instances.append(self)
 
     async def start(self) -> None:
         self.started = True
+        self.started_at = time.time()
+
+    def begin_listening(self, reason: str = "") -> bool:
+        if not self.awaiting_answer:
+            return False
+        self.awaiting_answer = False
+        self.listening_reasons.append(reason)
+        return True
 
     async def stop(self, reason: str = "") -> None:
         self.stop_reasons.append(reason)
@@ -48,6 +59,7 @@ class FakeSession:
             "utterance_count": 0,
             "history_messages": 0,
             "last_error": self.last_error,
+            "awaiting_answer": self.awaiting_answer,
         }
 
 
@@ -187,6 +199,82 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(manager.session.reason, "outgoing")
         self.assertIn(7, manager._known_hwnds)
 
+    def test_call_window_text_state_detector(self) -> None:
+        self.assertEqual(
+            detect_call_window_state(
+                ["语音通话", "等待对方接听...", "关闭麦克风", "挂断"]
+            ),
+            "ringing",
+        )
+        self.assertEqual(
+            detect_call_window_state(["语音通话", "等待对方接受邀请"]),
+            "ringing",
+        )
+        self.assertEqual(
+            detect_call_window_state(["语音通话", "关闭麦克风", "屏幕共享", "挂断"]),
+            "connected",
+        )
+        self.assertEqual(
+            detect_call_window_state(["语音通话", "00:12"]), "connected"
+        )
+        self.assertEqual(
+            detect_call_window_state(["语音通话", "主人"]), "unknown"
+        )
+
+    async def test_outgoing_waits_for_window_connected_before_listening(self) -> None:
+        manager = self.make_manager()
+        window = WindowInfo(7, "语音通话", 0, 0, 100, 100)
+        with (
+            patch("core.manager.resolve_provider_bundle", fake_resolve),
+            patch("core.manager.VoiceCallSession", FakeSession),
+            patch.object(qq_windows, "list_call_windows", return_value=[]),
+            patch.object(qq_windows, "place_call", return_value=window),
+            patch.object(qq_windows, "hangup_call", return_value={"clicked": True}),
+        ):
+            await manager.start_outgoing_call()
+        session = manager.session
+        self.assertIsInstance(session, FakeSession)
+        assert session is not None
+        self.assertTrue(session.awaiting_answer)
+        with patch.object(
+            qq_windows,
+            "window_texts",
+            return_value=["语音通话", "等待对方接听...", "关闭麦克风", "挂断"],
+        ):
+            self.assertFalse(await manager._maybe_mark_session_answered(session))
+        self.assertTrue(session.awaiting_answer)
+        with patch.object(
+            qq_windows,
+            "window_texts",
+            return_value=["语音通话", "关闭麦克风", "屏幕共享", "挂断"],
+        ):
+            self.assertTrue(await manager._maybe_mark_session_answered(session))
+        self.assertFalse(session.awaiting_answer)
+        self.assertEqual(session.listening_reasons, ["window_text"])
+        await manager.stop_session("test")
+
+    async def test_answer_wait_timeout_starts_listening_as_fallback(self) -> None:
+        manager = self.make_manager()
+        manager.answer_wait_timeout_seconds = 1.0
+        window = WindowInfo(7, "语音通话", 0, 0, 100, 100)
+        with (
+            patch("core.manager.resolve_provider_bundle", fake_resolve),
+            patch("core.manager.VoiceCallSession", FakeSession),
+            patch.object(qq_windows, "list_call_windows", return_value=[]),
+            patch.object(qq_windows, "place_call", return_value=window),
+            patch.object(qq_windows, "hangup_call", return_value={"clicked": True}),
+        ):
+            await manager.start_outgoing_call()
+        session = manager.session
+        assert session is not None
+        session.started_at = time.time() - 2.0
+        with patch.object(
+            qq_windows, "window_texts", return_value=["语音通话"]
+        ):
+            self.assertTrue(await manager._maybe_mark_session_answered(session))
+        self.assertEqual(session.listening_reasons, ["answer_timeout"])
+        await manager.stop_session("test")
+
     async def test_outgoing_busy_when_call_window_exists(self) -> None:
         manager = self.make_manager()
         window = WindowInfo(8, "语音通话", 0, 0, 100, 100)
@@ -226,6 +314,10 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(manager.session)
             self.assertTrue(manager.session.started)
             self.assertEqual(answered, [5])
+            self.assertFalse(manager.session.awaiting_answer)
+            self.assertEqual(
+                manager.session.listening_reasons, ["auto_answer"]
+            )
             session = manager.session
             call_windows.clear()
             for _ in range(100):

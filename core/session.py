@@ -58,6 +58,7 @@ class VoiceCallSession:
         peer: PeerIdentity | None = None,
         on_subtitle: Callable[[dict[str, Any]], None] | None = None,
         on_turn_finished: Callable[[dict[str, Any]], None] | None = None,
+        wait_for_answer: bool = False,
     ) -> None:
         self.providers = providers
         self.config = config
@@ -70,6 +71,10 @@ class VoiceCallSession:
         self.peer = peer or PeerIdentity()
         self.on_subtitle = on_subtitle
         self.on_turn_finished = on_turn_finished
+        self.wait_for_answer = bool(wait_for_answer)
+        self._listening_gate = threading.Event()
+        if not self.wait_for_answer:
+            self._listening_gate.set()
         self.weight_manager = weight_manager
         self._llm_tools = llm_tools
         self._hangup_callback = hangup_callback
@@ -207,6 +212,7 @@ class VoiceCallSession:
             on_speech_start=self._on_speech_start,
             on_utterance=self._on_utterance,
             on_error=self._on_capture_error,
+            gate=self._listening_gate,
         )
         self.prompt_manager = self._build_prompt_manager()
         self.pipeline = CallPipeline(
@@ -269,6 +275,22 @@ class VoiceCallSession:
     def closed(self) -> bool:
         return self._closed_event.is_set()
 
+    @property
+    def awaiting_answer(self) -> bool:
+        return not self._listening_gate.is_set()
+
+    def begin_listening(self, reason: str = "") -> bool:
+        """Open the capture-to-VAD gate once the call has been answered."""
+
+        if self._listening_gate.is_set():
+            return False
+        self._listening_gate.set()
+        logger.info(
+            "[voice-call] 已确认接听，开始聆听通话音频（%s）",
+            reason or "answered",
+        )
+        return True
+
     async def wait_closed(self) -> None:
         await self._closed_event.wait()
 
@@ -301,6 +323,10 @@ class VoiceCallSession:
                 self.vad_engine,
                 self.barge_in,
             )
+            if self.awaiting_answer:
+                logger.info(
+                    "[voice-call] 等待对方接听：暂不向 VAD 送入音频，避免回铃音误触发"
+                )
         except BaseException:
             self._running = False
             try:
@@ -654,6 +680,7 @@ class VoiceCallSession:
             "sample_rate": self.sample_rate,
             "vad_engine": self.vad_engine,
             "barge_in": self.barge_in,
+            "awaiting_answer": self.awaiting_answer,
             "playing": self._playback_active,
             "utterance_count": self.utterance_count,
             "history_messages": len(self.history),

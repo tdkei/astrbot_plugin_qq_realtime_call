@@ -2,6 +2,15 @@
 
 本文件与 README「更新记录」同步；完整配置与用法见 [README.md](README.md)。
 
+## v1.7.3
+
+- 外呼、来电和自动接听在等待对方接听期间不再把采集音频送入 VAD，避免 QQ
+  的回铃音被误判成用户说话或触发打断。检测到 QQ 通话窗口进入通话状态后才开始
+  聆听；自动接听点击成功后立即开始，手动 `/voicecall listen` 不受影响。
+- 新增 `windows_call.wait_for_answer`（默认开启）和
+  `windows_call.answer_wait_timeout_seconds`（默认 90 秒）两个配置项。界面状态
+  一直无法识别时会按兜底超时开始聆听并记 warning，避免通话永久静音。
+
 ## v1.7.2
 
 - 模型调用 `end_qq_voice_call` 后不再立刻停止语音：插件会用同一人格和上下文

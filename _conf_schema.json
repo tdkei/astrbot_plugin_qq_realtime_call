@@ -308,6 +308,18 @@
         "hint": "危险项：默认关闭。开启后会对已通过身份判断的来电自动点击接听按钮；unknown 默认不会自动接听。",
         "default": false
       },
+      "wait_for_answer": {
+        "type": "bool",
+        "description": "等对方接听后再开始聆听",
+        "hint": "外呼或来电时先把音频挡在 VAD 之外，检测到 QQ 通话窗口进入通话状态后才开始识别，避免回铃音被误判为说话或打断。手动 /voicecall listen 不受影响；如果当前 QQ 界面无法识别，可关闭此项。",
+        "default": true
+      },
+      "answer_wait_timeout_seconds": {
+        "type": "float",
+        "description": "等待接听兜底超时（秒）",
+        "hint": "开启等对方接听后再开始聆听时，如果一直识别不到 QQ 的接通界面，超过这个时间仍会开始聆听并记录 warning。0 表示不设超时。",
+        "default": 90.0
+      },
       "allowed_callers": {
         "type": "list",
         "description": "来电白名单（昵称/备注或 QQ 号）",

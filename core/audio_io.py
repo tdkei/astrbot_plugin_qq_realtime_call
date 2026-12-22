@@ -339,6 +339,7 @@ class AudioCapture:
         on_speech_start: Callable[[], None],
         on_utterance: Callable[[Utterance], None],
         on_error: Callable[[BaseException], None],
+        gate: threading.Event | None = None,
     ) -> None:
         self.settings = settings
         self.vad = vad
@@ -346,6 +347,7 @@ class AudioCapture:
         self.on_speech_start = on_speech_start
         self.on_utterance = on_utterance
         self.on_error = on_error
+        self.gate = gate
         self._stop = threading.Event()
         self._ready = threading.Event()
         self._startup_error: BaseException | None = None
@@ -410,6 +412,10 @@ class AudioCapture:
                     continue
                 if frame.size > frame_samples:
                     frame = frame[:frame_samples]
+                if self.gate is not None and not self.gate.is_set():
+                    # Waiting for the callee to answer: keep draining the
+                    # recorder, but do not let ringback tones enter the VAD.
+                    continue
                 event = self.vad.accept(frame)
                 if event.started:
                     self._notify(self.on_speech_start)

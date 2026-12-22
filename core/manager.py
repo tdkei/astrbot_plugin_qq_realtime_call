@@ -38,6 +38,58 @@ from .tts_profiles import (
 from .tts_weights import GsvWeightManager
 
 
+_CALL_RINGING_TEXT_MARKERS = (
+    "等待对方接听",
+    "等待对方接受邀请",
+    "等待对方回应",
+    "正在连接中",
+    "接通中",
+    "正在呼叫",
+    "对方正在通话中",
+    "对方未接听",
+    "未接听，点击回拨",
+    "通话已结束",
+    "已拒绝",
+    "已取消，点击重拨",
+    "waiting for",
+    "connecting",
+)
+_CALL_CONNECTED_TEXT_MARKERS = (
+    "关闭麦克风",
+    "打开麦克风",
+    "麦克风已关闭",
+    "麦克风已开启",
+    "退出通话",
+    "屏幕共享",
+    "共享中",
+    "挂断",
+    "end call",
+    "mute microphone",
+    "share screen",
+    "leave call",
+)
+_CALL_DURATION_RE = re.compile(r"(?<!\d)\d{1,3}:\d{2}(?!\d)")
+
+
+def detect_call_window_state(texts: list[str] | tuple[str, ...]) -> str:
+    """Classify QQ call-window text as ringing, connected or unknown.
+
+    QQ exposes both the waiting hint and in-call controls during ringing, so
+    an explicit ringing marker always wins.  A duration or an in-call control
+    without a ringing marker is treated as evidence that the call connected.
+    """
+
+    normalized = "\n".join(str(text or "") for text in texts).casefold()
+    compact = re.sub(r"\s+", "", normalized)
+    if any(marker in compact for marker in _CALL_RINGING_TEXT_MARKERS):
+        return "ringing"
+    if any(marker in compact for marker in _CALL_CONNECTED_TEXT_MARKERS):
+        return "connected"
+    if _CALL_DURATION_RE.search(compact):
+        return "connected"
+    return "unknown"
+
+
 
 class CallError(RuntimeError):
     """A call operation could not be completed."""
@@ -76,6 +128,19 @@ class VoiceCallManager:
         )
         self.auto_answer = as_bool(
             cfg_get(config, "windows_call.auto_answer", False), False
+        )
+        self.wait_for_answer = as_bool(
+            cfg_get(config, "windows_call.wait_for_answer", True), True
+        )
+        self.answer_wait_timeout_seconds = as_float(
+            cfg_get(
+                config,
+                "windows_call.answer_wait_timeout_seconds",
+                90.0,
+            ),
+            90.0,
+            minimum=0.0,
+            maximum=600.0,
         )
         self.allowed_callers = as_str_list(
             cfg_get(config, "windows_call.allowed_callers", [])
@@ -533,6 +598,8 @@ class VoiceCallManager:
             "contact_configured": bool(self.contact_title),
             "auto_listen": self.auto_listen,
             "auto_answer": self.auto_answer,
+            "wait_for_answer": self.wait_for_answer,
+            "answer_wait_timeout_seconds": self.answer_wait_timeout_seconds,
             "allowed_callers": self.allowed_callers,
             "caller_aliases": [alias.__dict__ for alias in self.caller_aliases],
             "allow_unknown_callers": self.allow_unknown_callers,
@@ -637,6 +704,11 @@ class VoiceCallManager:
             peer=peer,
             on_subtitle=partial(self._on_subtitle, key),
             on_turn_finished=partial(self._on_turn_finished, key, call_id),
+            wait_for_answer=bool(
+                self.wait_for_answer
+                and self.watcher_enabled
+                and reason in {"incoming", "outgoing"}
+            ),
         )
         try:
             await session.start()
@@ -671,6 +743,33 @@ class VoiceCallManager:
             state.profile.get("id") or "global",
         )
         return session
+
+    async def _maybe_mark_session_answered(self, session: Any) -> bool:
+        """Unlock VAD input when QQ's call window shows that it connected."""
+
+        if not getattr(session, "awaiting_answer", False):
+            return False
+        hwnd = getattr(session, "call_hwnd", None)
+        texts: list[str] = []
+        if hwnd:
+            texts = await asyncio.to_thread(
+                self._read_window_texts, int(hwnd)
+            )
+        if detect_call_window_state(texts) == "connected":
+            session.begin_listening("window_text")
+            logger.info("[voice-call] 检测到通话已接通，开始聆听音频")
+            return True
+        timeout = float(self.answer_wait_timeout_seconds or 0.0)
+        started = float(getattr(session, "started_at", 0.0) or 0.0)
+        if timeout > 0 and started > 0 and time.time() - started >= timeout:
+            session.begin_listening("answer_timeout")
+            logger.warning(
+                "[voice-call] 等待接听超时 %.0f 秒，仍未识别到接通界面；"
+                "开始聆听音频",
+                timeout,
+            )
+            return True
+        return False
 
     async def _stop_session(self, reason: str = "") -> bool:
         session = self.session
@@ -1243,6 +1342,7 @@ class VoiceCallManager:
                     if self.manual_session:
                         continue
                     if session.call_hwnd in current_hwnds:
+                        await self._maybe_mark_session_answered(session)
                         continue
                     async with self._lock:
                         session_now = self.session
@@ -1357,7 +1457,7 @@ class VoiceCallManager:
                             )
                             break
                         logger.info(
-                            "[voice-call] 检测到允许的来电（%s / %s），开始监听音频",
+                            "[voice-call] 检测到允许的来电（%s / %s），已启动音频会话",
                             peer.display_name or peer.qq or "未知",
                             peer.relation,
                         )
@@ -1372,6 +1472,8 @@ class VoiceCallManager:
                                     "[voice-call] 已自动点击接听：%s",
                                     answer.get("button", ""),
                                 )
+                                if self.session is not None:
+                                    self.session.begin_listening("auto_answer")
                             else:
                                 logger.warning(
                                     "[voice-call] 自动接听失败：%s",

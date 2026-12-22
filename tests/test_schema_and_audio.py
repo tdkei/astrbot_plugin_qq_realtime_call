@@ -58,6 +58,8 @@ class SchemaTests(unittest.TestCase):
         self.assertTrue(windows["auto_listen"]["default"])
         self.assertFalse(windows["auto_answer"]["default"])
         self.assertTrue(windows["enabled"]["default"])
+        self.assertTrue(windows["wait_for_answer"]["default"])
+        self.assertEqual(windows["answer_wait_timeout_seconds"]["default"], 90.0)
         self.assertEqual(windows["allowed_callers"]["default"], [])
         self.assertFalse(self.schema["voice_message"]["items"]["enabled"]["default"])
 
@@ -112,6 +114,71 @@ class AudioHelperTests(unittest.TestCase):
         out = resample_audio(samples, 16000, 48000)
         self.assertEqual(out.size, 4800)
         self.assertEqual(resample_audio(samples, 16000, 16000).size, 1600)
+
+    def test_audio_capture_gate_blocks_vad_until_opened(self) -> None:
+        import threading
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from core.audio_io import AudioCapture, CaptureSettings
+
+        class CountingVad:
+            frame_ms = 30
+
+            def __init__(self) -> None:
+                self.calls = 0
+
+            def accept(self, frame):
+                self.calls += 1
+                return SimpleNamespace(started=False, utterance=None)
+
+        def run_once(gate: threading.Event) -> int:
+            vad = CountingVad()
+            capture_holder: dict[str, AudioCapture] = {}
+
+            class Recorder:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+                def record(self, numframes: int) -> np.ndarray:
+                    capture_holder["capture"]._stop.set()
+                    return np.zeros((numframes, 1), dtype=np.float32)
+
+            class Device:
+                name = "fake-output"
+
+                def recorder(self, samplerate=None):
+                    return Recorder()
+
+            capture = AudioCapture(
+                settings=CaptureSettings(sample_rate=16000),
+                vad=vad,
+                loop=SimpleNamespace(call_soon_threadsafe=lambda *a: None),
+                on_speech_start=lambda: None,
+                on_utterance=lambda utterance: None,
+                on_error=lambda exc: None,
+                gate=gate,
+            )
+            capture_holder["capture"] = capture
+            with (
+                patch("core.audio_io._import_soundcard", return_value=object()),
+                patch("core.audio_io.resolve_speaker", return_value=Device()),
+                patch(
+                    "core.audio_io.resolve_loopback_input",
+                    return_value=Device(),
+                ),
+            ):
+                capture.start(timeout=2.0)
+                capture.stop(timeout=2.0)
+            return vad.calls
+
+        closed_gate = threading.Event()
+        self.assertEqual(run_once(closed_gate), 0)
+        closed_gate.set()
+        self.assertEqual(run_once(closed_gate), 1)
 
 
 class WindowsHelperTests(unittest.TestCase):
