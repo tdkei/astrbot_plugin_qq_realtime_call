@@ -468,16 +468,30 @@ class VoiceAssistantManager:
                 utterance.samples,
                 utterance.sample_rate,
             )
-        except VoiceprintError:
+        except VoiceprintError as exc:
+            logger.warning(
+                "[voice-assistant] 本地声纹识别出错，本轮已忽略（%s）",
+                type(exc).__name__,
+            )
             return False
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "[voice-assistant] 本地声纹识别异常，本轮已忽略（%s）",
+                type(exc).__name__,
+            )
             return False
         if profile.size != current.size:
+            logger.warning(
+                "[voice-assistant] 声纹特征维度不匹配，本轮已忽略"
+            )
             return False
-        return (
-            cosine_similarity(profile, current)
-            >= self.settings.voiceprint_threshold
-        )
+        score = cosine_similarity(profile, current)
+        if score < self.settings.voiceprint_threshold:
+            # Deliberately omit the score, transcript and any embedding data
+            # from the log.  A generic event is enough for troubleshooting.
+            logger.warning("[voice-assistant] 声纹验证未通过，本轮已忽略")
+            return False
+        return True
 
     async def _check_utterance(
         self, utterance: Utterance, transcript: str

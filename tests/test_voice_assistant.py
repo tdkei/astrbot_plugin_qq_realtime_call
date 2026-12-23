@@ -237,6 +237,49 @@ class VoiceAssistantTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(manager.last_error, "")
             self.assertEqual(manager.state, "standby")
 
+    async def test_failed_voiceprint_check_logs_only_generic_event(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            manager = VoiceAssistantManager(
+                context=object(), config=make_config(), data_dir=tmp
+            )
+            manager.voiceprints.save(np.asarray([1.0, 0.0], dtype=np.float32))
+
+            class OtherEmbedder:
+                def embed(self, samples, sample_rate):
+                    return np.asarray([0.0, 1.0], dtype=np.float32)
+
+            manager._embedder = OtherEmbedder()
+            with patch("core.voice_assistant.logger.warning") as warning:
+                self.assertFalse(
+                    await manager._speaker_allowed(make_utterance())
+                )
+            self.assertEqual(warning.call_count, 1)
+            logged = " ".join(str(item) for item in warning.call_args.args)
+            self.assertIn("声纹验证未通过", logged)
+            self.assertNotIn("0.0", logged)
+            self.assertNotIn("0.55", logged)
+
+    async def test_voiceprint_error_log_omits_exception_details(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            manager = VoiceAssistantManager(
+                context=object(), config=make_config(), data_dir=tmp
+            )
+            manager.voiceprints.save(np.asarray([1.0, 0.0], dtype=np.float32))
+
+            class BrokenEmbedder:
+                def embed(self, samples, sample_rate):
+                    raise VoiceprintError("SECRET-embedding-value-and-audio")
+
+            manager._embedder = BrokenEmbedder()
+            with patch("core.voice_assistant.logger.warning") as warning:
+                self.assertFalse(
+                    await manager._speaker_allowed(make_utterance())
+                )
+            self.assertEqual(warning.call_count, 1)
+            logged = " ".join(str(item) for item in warning.call_args.args)
+            self.assertIn("VoiceprintError", logged)
+            self.assertNotIn("SECRET", logged)
+
     def test_stt_privacy_classification(self) -> None:
         self.assertTrue(stt_is_local("sensevoice_stt_selfhost"))
         self.assertTrue(stt_is_local("openai_whisper_selfhost"))
