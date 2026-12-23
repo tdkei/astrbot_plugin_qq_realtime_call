@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 import time
@@ -279,6 +280,54 @@ class VoiceAssistantTests(unittest.IsolatedAsyncioTestCase):
             logged = " ".join(str(item) for item in warning.call_args.args)
             self.assertIn("VoiceprintError", logged)
             self.assertNotIn("SECRET", logged)
+
+    async def test_error_report_excludes_audio_transcript_and_voiceprint_data(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            manager = VoiceAssistantManager(
+                context=object(), config=make_config(), data_dir=tmp
+            )
+            manager.voiceprints.save(np.asarray([1.0, 0.0], dtype=np.float32))
+
+            class OtherEmbedder:
+                def embed(self, samples, sample_rate):
+                    return np.asarray([0.0, 1.0], dtype=np.float32)
+
+            manager._embedder = OtherEmbedder()
+            with patch("core.voice_assistant.logger.warning"):
+                await manager._speaker_allowed(make_utterance())
+            report = manager.build_error_report()
+            text = json.dumps(report, ensure_ascii=False)
+            self.assertIn("声纹验证未通过", text)
+            self.assertFalse(report["privacy"]["includes_audio"])
+            self.assertFalse(report["privacy"]["includes_transcript"])
+            self.assertFalse(report["privacy"]["includes_voiceprint_data"])
+            self.assertFalse(report["privacy"]["includes_similarity_score"])
+
+            def key_names(value):
+                if isinstance(value, dict):
+                    names = set(value)
+                    for child in value.values():
+                        names.update(key_names(child))
+                    return names
+                if isinstance(value, list):
+                    names = set()
+                    for child in value:
+                        names.update(key_names(child))
+                    return names
+                return set()
+
+            names = key_names(report)
+            for forbidden in (
+                "audio",
+                "transcript",
+                "embedding",
+                "embedding_vector",
+                "similarity",
+                "score",
+            ):
+                self.assertNotIn(forbidden, names)
 
     def test_stt_privacy_classification(self) -> None:
         self.assertTrue(stt_is_local("sensevoice_stt_selfhost"))

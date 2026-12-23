@@ -52,6 +52,7 @@ class PageApiRegistrationTests(unittest.TestCase):
                 f"/{webui.PLUGIN_NAME}/page/assistant/voiceprint/consent",
                 f"/{webui.PLUGIN_NAME}/page/assistant/voiceprint/enroll",
                 f"/{webui.PLUGIN_NAME}/page/assistant/voiceprint/delete",
+                f"/{webui.PLUGIN_NAME}/page/assistant/report",
             },
         )
         self.assertTrue(all(route.startswith(f"/{webui.PLUGIN_NAME}/") for route in names))
@@ -66,6 +67,7 @@ class PageApiRegistrationTests(unittest.TestCase):
                             "/page/bootstrap",
                             "/page/ffmpeg_status",
                             "/page/assistant/status",
+                            "/page/assistant/report",
                         )
                     )
                     else ["POST"]
@@ -90,6 +92,10 @@ class CallConsoleAssetTests(unittest.TestCase):
         self.assertIn("assistant-consent-confirm", js)
         self.assertIn("countdown", js.casefold())
         self.assertIn("page/assistant/voiceprint/delete", js)
+        self.assertIn("page/assistant/report", js)
+        self.assertIn('id="assistant-report"', html)
+        self.assertIn("导出错误报告", html)
+        self.assertIn("报告不包含音频", js)
         self.assertIn("stt-risk-banner", js)
 
     def test_form_controls_stay_light_when_host_sets_dark_color_scheme(self) -> None:

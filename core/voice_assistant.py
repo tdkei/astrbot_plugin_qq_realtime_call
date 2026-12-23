@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import copy
+from collections import deque
+from datetime import datetime, timezone
+import platform as platform_module
 import re
+import sys
 import time
 import unicodedata
 import uuid
@@ -186,6 +190,7 @@ class VoiceAssistantManager:
         self._writeback: MemoryWritebackService | None = None
         self._runtime_config: dict[str, Any] = {}
         self._consent_tokens: dict[str, float] = {}
+        self._diagnostics: deque[dict[str, Any]] = deque(maxlen=40)
         self._started_at = 0.0
         self._stopped_at = 0.0
 
@@ -469,18 +474,41 @@ class VoiceAssistantManager:
                 utterance.sample_rate,
             )
         except VoiceprintError as exc:
+            self._diagnostics.append(
+                {
+                    "time": time.time(),
+                    "level": "WARNING",
+                    "message": "本地声纹识别出错，本轮已忽略",
+                    "exception_type": type(exc).__name__,
+                }
+            )
             logger.warning(
                 "[voice-assistant] 本地声纹识别出错，本轮已忽略（%s）",
                 type(exc).__name__,
             )
             return False
         except Exception as exc:
+            self._diagnostics.append(
+                {
+                    "time": time.time(),
+                    "level": "WARNING",
+                    "message": "本地声纹识别异常，本轮已忽略",
+                    "exception_type": type(exc).__name__,
+                }
+            )
             logger.warning(
                 "[voice-assistant] 本地声纹识别异常，本轮已忽略（%s）",
                 type(exc).__name__,
             )
             return False
         if profile.size != current.size:
+            self._diagnostics.append(
+                {
+                    "time": time.time(),
+                    "level": "WARNING",
+                    "message": "声纹特征维度不匹配，本轮已忽略",
+                }
+            )
             logger.warning(
                 "[voice-assistant] 声纹特征维度不匹配，本轮已忽略"
             )
@@ -489,6 +517,13 @@ class VoiceAssistantManager:
         if score < self.settings.voiceprint_threshold:
             # Deliberately omit the score, transcript and any embedding data
             # from the log.  A generic event is enough for troubleshooting.
+            self._diagnostics.append(
+                {
+                    "time": time.time(),
+                    "level": "WARNING",
+                    "message": "声纹验证未通过，本轮已忽略",
+                }
+            )
             logger.warning("[voice-assistant] 声纹验证未通过，本轮已忽略")
             return False
         return True
@@ -709,6 +744,52 @@ class VoiceAssistantManager:
             "last_error": self.last_error,
             "started_at": self._started_at,
             "stopped_at": self._stopped_at,
+        }
+
+    def build_error_report(self) -> dict[str, Any]:
+        """Return a user-exportable diagnostic report with no audio/voiceprint data."""
+
+        stt_id = str(
+            cfg_get(self.config, "providers.stt_provider_id", "") or ""
+        ).strip()
+        stt_privacy = self._stt_privacy_status(stt_id)
+        try:
+            metadata_path = Path(__file__).resolve().parents[1] / "metadata.yaml"
+            version = ""
+            for line in metadata_path.read_text(encoding="utf-8").splitlines():
+                if line.startswith("version:"):
+                    version = line.split(":", 1)[1].strip()
+                    break
+        except Exception:
+            version = ""
+        return {
+            "format": "astrbot_plugin_qq_realtime_call.voice_assistant.error_report",
+            "format_version": 1,
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "plugin_version": version,
+            "python": sys.version.split()[0],
+            "platform": platform_module.platform(),
+            "assistant": {
+                "enabled": bool(self.settings.enabled),
+                "running": self.running,
+                "state": self._effective_state(),
+                "last_error": self.last_error,
+                "follow_up_seconds": self.settings.follow_up_seconds,
+                "memory_enabled": bool(self.settings.memory_enabled),
+                "input_device": self.settings.input_device,
+                "output_device": self.settings.output_device,
+                "stt_provider_id": stt_id,
+                "stt_local": bool(stt_privacy.get("local")),
+                "voiceprint_model_ready": self.model_path.is_file(),
+                "voiceprint_enrolled": self.voiceprints.load() is not None,
+            },
+            "recent_diagnostics": list(self._diagnostics),
+            "privacy": {
+                "includes_audio": False,
+                "includes_transcript": False,
+                "includes_voiceprint_data": False,
+                "includes_similarity_score": False,
+            },
         }
 
     def _stt_privacy_status(self, stt_id: str) -> dict[str, Any]:

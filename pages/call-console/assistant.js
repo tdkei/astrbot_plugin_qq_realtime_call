@@ -253,6 +253,33 @@ async function deleteVoiceprint() {
   }
 }
 
+async function exportErrorReport() {
+  if (assistantState.busy) return;
+  assistantState.busy = true;
+  try {
+    const report = await apiGet("page/assistant/report");
+    const content = JSON.stringify(report, null, 2);
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const blob = new Blob([content], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `voice-assistant-error-report-${stamp}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    assistantMessage(
+      "错误报告已导出；报告不包含音频、转写文本、声纹数据或相似度分数。",
+      "ok"
+    );
+  } catch (error) {
+    assistantMessage("导出错误报告失败：" + friendlyError(error), "error");
+  } finally {
+    assistantState.busy = false;
+  }
+}
+
 async function initAssistantConsole() {
   if (!bridge || typeof bridge.ready !== "function") return;
   try {
@@ -260,6 +287,7 @@ async function initAssistantConsole() {
     $("assistant-save").addEventListener("click", saveAssistantSettings);
     $("assistant-enroll").addEventListener("click", openConsentDialog);
     $("assistant-delete").addEventListener("click", deleteVoiceprint);
+    $("assistant-report").addEventListener("click", exportErrorReport);
     $("assistant-consent-cancel").addEventListener("click", closeConsentDialog);
     $("assistant-consent-confirm").addEventListener(
       "click",

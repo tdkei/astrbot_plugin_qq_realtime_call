@@ -196,6 +196,12 @@ class CallPageApi:
                 ["POST"],
                 "语音助手：删除本地声纹",
             ),
+            (
+                "page/assistant/report",
+                self.page_assistant_report,
+                ["GET"],
+                "语音助手：导出不含音频和声纹数据的错误报告",
+            ),
         )
         for suffix, handler, methods, description in routes:
             register(
@@ -394,6 +400,19 @@ class CallPageApi:
             )
         except Exception as exc:
             logger.exception("[voice-assistant] 删除声纹失败：%s", exc)
+            return self._public_error(exc)
+
+    async def page_assistant_report(self):
+        denied = self._forbidden()
+        if denied is not None:
+            return denied
+        assistant, error = self._assistant_or_error()
+        if error is not None:
+            return error
+        try:
+            return json_response(assistant.build_error_report())
+        except Exception as exc:
+            logger.exception("[voice-assistant] 生成错误报告失败：%s", exc)
             return self._public_error(exc)
 
     # ----------------------------------------------------------------- bootstrap
