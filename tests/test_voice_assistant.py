@@ -326,6 +326,10 @@ class VoiceAssistantTests(unittest.IsolatedAsyncioTestCase):
                 "embedding_vector",
                 "similarity",
                 "score",
+                "voiceprint_enrolled",
+                "voiceprint_model_ready",
+                "voiceprint_data",
+                "voiceprint_vector",
             ):
                 self.assertNotIn(forbidden, names)
 

@@ -780,8 +780,6 @@ class VoiceAssistantManager:
                 "output_device": self.settings.output_device,
                 "stt_provider_id": stt_id,
                 "stt_local": bool(stt_privacy.get("local")),
-                "voiceprint_model_ready": self.model_path.is_file(),
-                "voiceprint_enrolled": self.voiceprints.load() is not None,
             },
             "recent_diagnostics": list(self._diagnostics),
             "privacy": {
