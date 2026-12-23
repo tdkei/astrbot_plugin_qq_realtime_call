@@ -15,9 +15,9 @@
 
 ## 下载
 
-- **GitHub Releases**：[v1.7.3 发布页](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/tag/v1.7.3) ｜ [直接下载安装包](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/download/v1.7.3/astrbot_plugin_qq_realtime_call.zip)
+- **GitHub Releases**：[v2.0.0 发布页](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/tag/v2.0.0) ｜ [直接下载安装包](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/releases/download/v2.0.0/astrbot_plugin_qq_realtime_call.zip)
 - **备用下载**：[123 云盘](https://1836394578.share.123pan.cn/123pan/g9JfTd-HT5dd) ｜ [夸克网盘](https://pan.quark.cn/s/cb85474e4d3e) ｜ [蓝奏云](https://wwart.lanzout.com/b01d7ht5nc)（密码：`17k6`）
-- **源码下载**：[ZIP](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.7.3.zip) ｜ [tar.gz](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v1.7.3.tar.gz)
+- **源码下载**：[ZIP](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v2.0.0.zip) ｜ [tar.gz](https://github.com/tdkei/astrbot_plugin_qq_realtime_call/archive/refs/tags/v2.0.0.tar.gz)
 
 > **已通过 AstrBot 审核**：可在 AstrBot 插件市场直接下载。
 
@@ -127,6 +127,92 @@ AstrBot 和 QQ 必须在同一个 Windows 登录会话中（不能把 AstrBot �
 - **语音消息备用模式**（可选、默认关闭）：QQ 语音消息 → STT → LLM → TTS →
   发送一条 QQ 语音消息。不依赖通话窗口，适合先验证模型链路。
 
+## 桌面语音助手（v2.0.0，可选，默认关闭）
+
+除 QQ 通话外，插件还可以作为本地常驻桌面语音助手运行：使用麦克风采集语音，
+通过自定义唤醒词开始对话，使用本地声纹确认说话人，再由 LLM/TTS 用桌面扬声器
+或耳机回答。
+
+### 对话流程
+
+```text
+待机
+  → 本地 VAD + 本地 STT 识别
+  → 命中 2～10 字自定义唤醒词
+  → 对唤醒词这段语音做本地声纹验证
+      失败 → 静默丢弃
+      通过 → 进入已唤醒状态
+  → 听取指令
+  → 说完后对整句再次做本地声纹验证
+      失败 → 静默丢弃，不调用 LLM / 工具
+      通过 → 才把文本交给 LLM / 工具并播放 TTS
+  → 回答后保留 15 秒后续窗口
+      每一句仍重新验证声纹
+      超时回到待机
+```
+
+- 只有**已登记声纹**的人可以发起唤醒和指令；陌生人不会得到语音回应。
+- 唤醒词长度必须为 **2～10 个字**，推荐 3 个字以上。2 个字允许保存，但页面会
+  提醒更容易被日常对话误触发，并且声纹样本更短、验证更不稳定。
+- **只保存一份本地声纹**，不能给多人分别建立档案。
+- 声纹验证只在高置信度时放行。失败时的音频、文本和比对结果不保留、不进日志，
+  也不写进记忆；这是刻意设计，不是“没有错误提示”。
+- 每个后续指令都要重新验证声纹，不是验证一次就永久放行。
+- 助手与 QQ 通话互斥：QQ 通话进行时会自动暂停桌面助手，通话结束后恢复。
+
+### 本地声纹模型
+
+声纹提取使用本地 CAM++ 模型。`requirements.txt` 已加入 `sherpa-onnx`；模型
+文件不随插件仓库分发，需要自己下载：
+
+`3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx`
+
+默认路径为 AstrBot 的插件数据目录下：
+
+```text
+<插件数据目录>/assistant/models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx
+```
+
+也可以用 `assistant.voiceprint_model_path` 指定本地绝对路径或相对插件数据目录
+的路径。模型下载页：
+[sherpa-onnx speaker-recongition-models](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models)。
+模型文件只从本地加载，不会被上传。
+
+### 启用与声纹录入
+
+1. 在插件配置中展开 `assistant`，填写唤醒词、麦克风设备、输出设备和
+   `follow_up_seconds`（默认 15），把 `enabled` 设为 `true`。
+2. 打开通话控制台网页，在「桌面语音助手」区域确认状态：
+   - 模型是否就绪
+   - 是否已登记本地声纹
+   - 当前是待机、已唤醒、处理中、通话中暂停还是配置错误
+3. 点击「授权并录入声纹」：
+   - 先弹出授权提示框，列出采集范围、只在本机保存、原始录音丢弃、可删除等说明
+   - 「确认」按钮倒计时 **10 秒**，结束前不能点击
+   - 取消、关闭弹窗或刷新页面都不会开始录音
+   - 倒计时结束后确认，才开始录制约 5 秒
+   - 录制音频只在内存中用于提取声纹；提取完成后立即丢弃
+   - 只保存归一化声纹特征到插件本机数据目录
+4. 可在同一区域随时「删除本地声纹」；删除后语音助手不会响应，直到重新授权录入。
+5. 重新录入会覆盖原来的唯一一份声纹，并重新走完整授权倒计时。
+
+启用 `assistant.memory_enabled`（默认 `false`）后，只有通过声纹验证并成功完成
+的助手对白才会按现有记忆插件流程写入长期记忆。它需要已有主人会话上下文；缺少
+该上下文时网页会提示记忆写入暂不可用。不能通过开启记忆绕过声纹验证。
+
+### 云端 STT 隐私提示
+
+- 语音助手**只支持本地 STT**。当前唤醒词检测、声纹验证和指令转写要求本地处理；
+  如果 `providers.stt_provider_id` 选择的是云端 STT，语音助手不会启动，并显示
+  原因。
+- 通话部分仍允许使用任意已配置的 STT Provider，但选择云端 STT 时，**你和通话
+  对方的语音都会发送给第三方服务，可能被留存或处理，存在隐私泄露风险**。
+  设置项的说明文字会警告；打开通话控制台时，页面顶部也会显示隐私提示条。想保证
+  音频不出本机，请改用本地 `whisper_selfhost` 或本地 SenseVoice 等 STT。
+- 语音助手页面不会把云端 STT 的提示文案当作“已本地处理”；只有本地 STT +
+  本地声纹才属于纯本地语音链路；LLM/TTS Provider 仍由你自行选择，可把转写文本
+  发送给云端 Provider。
+
 ## 环境要求
 
 | 项目 | 要求 |
@@ -138,7 +224,8 @@ AstrBot 和 QQ 必须在同一个 Windows 登录会话中（不能把 AstrBot �
 | STT | AstrBot 已启用任一可用的 STT Provider（如 `sensevoice` 的 SenseVoiceSmall 或本地 Whisper），并在插件 `providers.stt_provider_id` 填写其 ID |
 | TTS | AstrBot 已启用任一可用的 TTS Provider；GPT-SoVITS（`gsv_tts_selfhost`）支持完整功能 |
 | 虚拟声卡 | 例如 [VB-Audio Virtual Cable](https://vb-audio.com/Cable/)，产生 `CABLE Input` / `CABLE Output` |
-| Python 依赖 | 由插件 `requirements.txt` 自动安装：aiohttp、soundcard、soundfile、webrtcvad-wheels、uiautomation、pywin32、psutil、numpy |
+| Python 依赖 | 由插件 `requirements.txt` 自动安装：aiohttp、soundcard、soundfile、webrtcvad-wheels、uiautomation、pywin32、psutil、numpy、sherpa-onnx |
+| 桌面语音助手（可选） | Windows 麦克风与扬声器/耳机；本地 CAM++ 声纹 ONNX 模型；本地 STT（`providers.stt_provider_id` 必须指向本地 Provider） |
 | 可选 | ffmpeg（TTS 输出不是标准 WAV 时用于解码；也是参考音频编辑和节点音量分析的必需工具）。未安装时 WebUI 会先弹窗征得同意，再用 pip 安装 `imageio-ffmpeg`。 |
 
 > 虚拟声卡只用到一个方向的回路：**TTS → CABLE Input → CABLE Output → QQ
@@ -541,6 +628,11 @@ conversation:
   文本试听。每条情绪参考音频还有“试听参考音”按钮，可直接播放原始参考音频
   （不经过 TTS、不切换 GPT-SoVITS 权重），并显示时长；若刚修改了条目需先
   点击右下角“保存”后再试听。
+- **桌面语音助手与声纹授权**：控制台新增「桌面语音助手」区域，可查看待机 /
+  已唤醒 / 处理中 / 通话中暂停 / 启动失败状态，保存唤醒词、输入输出设备和
+  记忆开关；点击「授权并录入声纹」会先弹出不可跳过的授权提示，确认按钮必须等待
+  10 秒倒计时结束才可点击，随后才录制约 5 秒。录入完成后可随时删除；页面顶部
+  还会在所选 STT 为云端时显示隐私风险提示条。
 - **原生 Windows 参考音频选择**：点击“选择文件…”会调用后端
   `page/reference_pick_file`，在 AstrBot 所在的 Windows 交互式桌面弹出系统
   自带的“打开”文件窗口（以当前参考音频目录为初始位置、当前文件名预填，过滤
@@ -813,8 +905,15 @@ conversation:
   完整对白会交给已适配的记忆插件（Angel Memory、LivingMemory、我会牢牢记住你）
   反思并写入长期记忆。不希望保留时请关闭 `record_to_memory`。
 - 通话语音会发送给你配置的 STT/LLM/TTS Provider。默认的
-  `whisper_selfhost` 和 `gsv_tts` 在本机运行；如果更换为云端 Provider，请自行
-  评估隐私。
+  `whisper_selfhost` 和 `gsv_tts` 在本机运行。**选择云端 STT 时，你和通话对方
+  的语音都会发送给第三方服务，可能被留存或处理，存在隐私泄露风险**；通话设置
+  的 STT 说明和控制台顶部都会提示。只有本地 STT 才能保证音频不出本机；如更换
+  云端 LLM / TTS，也请自行评估隐私。
+- **桌面语音助手隐私**：唤醒词、声纹验证和指令 STT 只允许本地处理；当前若配置
+  云端 STT，助手会拒绝启动。声纹特征只保存一份在本机插件数据目录，不上传。
+  声纹录入前必须经过 10 秒倒计时确认；原始录音只用于提取声纹，完成后立即丢弃。
+  验证失败的音频、文本和比对结果不保留、不进日志。可随时删除声纹；删除后助手
+  不会响应，直到重新授权录入。
 - 开启 `conversation.log_transcripts` 时，识别文本和回复会写进 AstrBot 日志；
   不希望保留文字记录时请关闭。音频临时文件会在一句话识别后删除；WebUI 试听
   也会在返回响应前删除服务端临时文件并清理内存中的 Blob。
@@ -824,6 +923,12 @@ conversation:
 
 - 原生通话部分仅支持 **Windows 桌面 QQ**。Linux / Docker / 无桌面会话只能
   使用手动 `/voicecall listen` 搭配其它音频路由，自动拨号和接听不可用。
+- 桌面语音助手是 v2.0.0 的第一版：已实现本地唤醒词、本地声纹门控、15 秒追问、
+  授权录入和可选记忆写入；尚未接入 AstrBot 的通用工具/技能调用，也不会自动获得
+  通话专用的拨号或挂断工具。
+- 声纹适合作为“只响应已登记的人”的便利性门控，不是高强度身份认证；麦克风、
+  噪声、距离、感冒和情绪都可能影响识别，录音回放也可能欺骗简单声纹。重要操作
+  仍应使用其他鉴权方式。
 - 只支持一对一 QQ 语音；不支持群语音、视频通话、主动群呼或任意号码外呼。
 - QQ 界面更新、不同版本、多开账号、DPI 缩放都可能改变按钮名称或位置；UI
   Automation 失败时请使用坐标回退或手动通话 + `/voicecall listen`。
@@ -853,14 +958,14 @@ cd <插件目录>
 测试覆盖：文本清理与流式切句、上下文裁剪、意图识别、VAD 状态机、流式
 STT→LLM→TTS 管线的分句/打断/错误回退、配置默认值、WAV 读写与路径音频处理、
 人格拼接与回退、记忆钩子容错、挂断工具可见性与调用、挂断前最后一次回复、
-接听前 VAD 门控、QQ 通话状态文字识别、
+接听前 VAD 门控、QQ 通话状态文字识别、桌面语音助手唤醒/声纹门控、声纹授权倒计时、
 情绪标签解析与参考音频
 选择、TTS 覆盖层失败回退、TTS profile 匹配与权重锁/缓存、结构化对端与别名、
 多实例隔离/占用拒绝、UIA 文本解析、记忆回写过滤/去重/关闭开关、整通对话反思与
 通话收尾刷新、WebUI API
 鉴权与 profile 校验、目录导入解析、参考音频 3~10 秒时长校验、FFmpeg 节点
 音量分析与裁剪/增益编辑、Windows 原生文件选择、悬浮保存与未保存离开提示、
-显存缓存清理、播放期间的 barge-in。当前共 220 项
+显存缓存清理、播放期间的 barge-in。当前共 236 项
 单元/集成测试。
 
 真实通话验收建议：
@@ -928,6 +1033,19 @@ OpenAI Whisper 与 GPT-SoVITS。社区中 Windows 桌面 QQ 通话与本地音�
 ## 更新记录
 
 更新记录按版本从新到旧排列。
+
+### v2.0.0
+
+- 新增可选的桌面语音助手（默认关闭）。自定义 2～10 字唤醒词（推荐 3 字以上，
+  2 字会显示提醒），用本地 VAD / 本地 STT 检测；唤醒词和每条后续指令都必须在
+  本地通过声纹验证，失败静默丢弃，不保留音频、文本或比对结果，也不写入日志。
+- 语音助手只保存一份本地声纹档案。WebUI 先显示 10 秒不可确认的授权提示，确认后
+  才录制约 5 秒；原始录音只用于提取声纹，随后立即丢弃，仅把归一化特征保存在
+  本机插件数据目录，随时可删除。新增 sherpa-onnx 依赖和本地 CAM++ 模型配置。
+- 回答后保留 15 秒后续窗口，窗口内每一句仍重新验证声纹；用户可自行选择是否把
+  成功验证的助手对白写入长期记忆。桌面助手与 QQ 通话互斥，来电时自动暂停。
+- 增加云端 STT 隐私提示：设置项提示和通话控制台会说明语音会发送给第三方并可能
+  被留存。语音助手仅允许本地 STT；通话部分仍可自行选择但会明确警告。
 
 ### v1.7.3
 

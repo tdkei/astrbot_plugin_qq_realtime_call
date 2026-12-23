@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from astrbot.api import logger
+import json
 import re
 import sys
 import time
@@ -27,7 +28,11 @@ from .peer import (
     peer_allows_session,
     resolve_call_peer,
 )
-from .providers import ProviderResolutionError, resolve_provider_bundle
+from .providers import (
+    ProviderResolutionError,
+    resolve_provider_bundle,
+    stt_privacy_info,
+)
 from .session import VoiceCallSession
 from .tts_overlay import is_gsv_provider
 from .tts_profiles import (
@@ -247,6 +252,69 @@ class VoiceCallManager:
         self.profile_registry = TTSProfileRegistry.from_config(config)
         self.memory_writeback = MemoryWritebackService(context, config)
         self._seed_profile_instances()
+        self._load_owner_snapshot()
+
+    @property
+    def _owner_snapshot_file(self) -> Path:
+        return self.data_dir / "owner_snapshot.json"
+
+    def _load_owner_snapshot(self) -> None:
+        """Restore the last owner-chat identity after a plugin reload."""
+
+        path = self._owner_snapshot_file
+        if not path.is_file() or not self.owner_qq:
+            return
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(value, dict):
+                return
+            snapshot = OwnerEventSnapshot(
+                umo=str(value.get("umo") or ""),
+                platform_id=str(value.get("platform_id") or ""),
+                platform_name=str(value.get("platform_name") or ""),
+                session_id=str(value.get("session_id") or ""),
+                self_id=str(value.get("self_id") or ""),
+                sender_id=str(value.get("sender_id") or ""),
+                sender_name=str(value.get("sender_name") or ""),
+                message_type=str(value.get("message_type") or "FriendMessage"),
+            )
+            if (
+                not snapshot.umo
+                or snapshot.sender_id != self.owner_qq
+                or snapshot.session_id != self.owner_qq
+            ):
+                return
+            key = snapshot.self_id or snapshot.platform_id or "default"
+            self._owner_snapshot = snapshot
+            self._owner_snapshots[key] = snapshot
+            self._last_owner_instance_key = key
+        except Exception:
+            pass
+
+    def _save_owner_snapshot(self, snapshot: OwnerEventSnapshot) -> None:
+        path = self._owner_snapshot_file
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temp = path.with_suffix(".json.tmp")
+            temp.write_text(
+                json.dumps(
+                    {
+                        "umo": snapshot.umo,
+                        "platform_id": snapshot.platform_id,
+                        "platform_name": snapshot.platform_name,
+                        "session_id": snapshot.session_id,
+                        "self_id": snapshot.self_id,
+                        "sender_id": snapshot.sender_id,
+                        "sender_name": snapshot.sender_name,
+                        "message_type": snapshot.message_type,
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            temp.replace(path)
+        except Exception:
+            pass
 
     def _seed_profile_instances(self) -> None:
         """Make profiled bot instances visible before their first owner event."""
@@ -416,6 +484,45 @@ class VoiceCallManager:
             return state.snapshot
         return self._owner_snapshots.get(key)
 
+    def current_owner_snapshot(self) -> OwnerEventSnapshot | None:
+        """Return the latest owner-chat context suitable for assistant memory."""
+
+        if self._owner_snapshot is not None:
+            return self._owner_snapshot
+        key = self._last_owner_instance_key
+        if key:
+            snapshot = self._snapshot_for_instance(key)
+            if snapshot is not None:
+                return snapshot
+        if self._owner_snapshots:
+            return list(self._owner_snapshots.values())[-1]
+        # After a plugin reload there is no in-memory owner message yet.  If
+        # there is exactly one connected QQ bot, reconstruct the owner's
+        # private-chat snapshot from the live platform client instead of
+        # leaving optional assistant memory unavailable until the next text
+        # message.
+        candidate_self_ids: list[str] = []
+        platform_manager = getattr(self.context, "platform_manager", None)
+        for platform in getattr(platform_manager, "platform_insts", None) or []:
+            try:
+                clients = getattr(platform, "bot", None)
+                clients = getattr(clients, "_wsr_api_clients", None)
+                if not isinstance(clients, dict):
+                    continue
+                for key in clients:
+                    candidate = _text_key(key)
+                    if candidate and candidate not in candidate_self_ids:
+                        candidate_self_ids.append(candidate)
+            except Exception:
+                continue
+        if len(candidate_self_ids) == 1:
+            snapshot = self._owner_snapshot_from_platform(
+                candidate_self_ids[0]
+            )
+            if snapshot is not None:
+                return snapshot
+        return None
+
     def _owner_snapshot_from_platform(self, self_id: str) -> OwnerEventSnapshot | None:
         """Rebuild the owner-chat identity from a connected aiocqhttp bot.
 
@@ -499,6 +606,7 @@ class VoiceCallManager:
                 self._owner_snapshot = snapshot
                 self._owner_snapshots[key] = snapshot
                 self._last_owner_instance_key = key
+                self._save_owner_snapshot(snapshot)
                 get_text = getattr(event, "get_message_str", None)
                 try:
                     event_text = str(get_text() or "") if callable(get_text) else ""
@@ -566,6 +674,35 @@ class VoiceCallManager:
             "last_session": None if active else state.last_session,
         }
 
+    def _stt_privacy_status(self) -> dict[str, Any]:
+        session = self.session
+        if session is not None:
+            providers = getattr(session, "providers", None)
+            stt_type = str(getattr(providers, "stt_type", "") or "")
+            stt_id = str(getattr(providers, "stt_id", "") or "")
+            if stt_type:
+                return stt_privacy_info(stt_id, stt_type)
+        stt_id = str(
+            cfg_get(self.config, "providers.stt_provider_id", "") or ""
+        ).strip()
+        stt_type = ""
+        provider = None
+        getter = getattr(self.context, "get_provider_by_id", None)
+        if stt_id and callable(getter):
+            try:
+                provider = getter(stt_id)
+            except Exception:
+                provider = None
+        if provider is not None:
+            provider_config = getattr(provider, "provider_config", None)
+            if isinstance(provider_config, dict):
+                stt_type = str(
+                    provider_config.get("type")
+                    or provider_config.get("provider")
+                    or ""
+                )
+        return stt_privacy_info(stt_id, stt_type)
+
     def status(self, instance_key: str | None = None) -> dict[str, Any]:
         requested = _text_key(instance_key)
         session = self.session
@@ -600,6 +737,7 @@ class VoiceCallManager:
             "auto_answer": self.auto_answer,
             "wait_for_answer": self.wait_for_answer,
             "answer_wait_timeout_seconds": self.answer_wait_timeout_seconds,
+            "stt_privacy": self._stt_privacy_status(),
             "allowed_callers": self.allowed_callers,
             "caller_aliases": [alias.__dict__ for alias in self.caller_aliases],
             "allow_unknown_callers": self.allow_unknown_callers,

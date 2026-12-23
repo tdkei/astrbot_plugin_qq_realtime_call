@@ -47,6 +47,11 @@ class PageApiRegistrationTests(unittest.TestCase):
                 f"/{webui.PLUGIN_NAME}/page/reference_edit_analyze",
                 f"/{webui.PLUGIN_NAME}/page/reference_edit_apply",
                 f"/{webui.PLUGIN_NAME}/page/preview",
+                f"/{webui.PLUGIN_NAME}/page/assistant/status",
+                f"/{webui.PLUGIN_NAME}/page/assistant/save",
+                f"/{webui.PLUGIN_NAME}/page/assistant/voiceprint/consent",
+                f"/{webui.PLUGIN_NAME}/page/assistant/voiceprint/enroll",
+                f"/{webui.PLUGIN_NAME}/page/assistant/voiceprint/delete",
             },
         )
         self.assertTrue(all(route.startswith(f"/{webui.PLUGIN_NAME}/") for route in names))
@@ -56,7 +61,12 @@ class PageApiRegistrationTests(unittest.TestCase):
                 == (
                     ["GET"]
                     if route.endswith(
-                        ("/page/status", "/page/bootstrap", "/page/ffmpeg_status")
+                        (
+                            "/page/status",
+                            "/page/bootstrap",
+                            "/page/ffmpeg_status",
+                            "/page/assistant/status",
+                        )
                     )
                     else ["POST"]
                 )
@@ -66,6 +76,22 @@ class PageApiRegistrationTests(unittest.TestCase):
 
 
 class CallConsoleAssetTests(unittest.TestCase):
+    def test_assistant_console_has_consent_gated_enrollment(self) -> None:
+        root = Path(__file__).resolve().parents[1] / "pages" / "call-console"
+        html = (root / "index.html").read_text(encoding="utf-8")
+        js = (root / "assistant.js").read_text(encoding="utf-8")
+        self.assertIn('id="assistant-section"', html)
+        self.assertIn('id="assistant-consent-backdrop"', html)
+        self.assertIn("授权采集声纹", html)
+        self.assertIn("原始录音只用于提取声纹", html)
+        self.assertIn("未授权人员的语音不得被用于建立声纹档案", html)
+        self.assertIn("page/assistant/voiceprint/consent", js)
+        self.assertIn("page/assistant/voiceprint/enroll", js)
+        self.assertIn("assistant-consent-confirm", js)
+        self.assertIn("countdown", js.casefold())
+        self.assertIn("page/assistant/voiceprint/delete", js)
+        self.assertIn("stt-risk-banner", js)
+
     def test_form_controls_stay_light_when_host_sets_dark_color_scheme(self) -> None:
         root = Path(__file__).resolve().parents[1] / "pages" / "call-console"
         css = (root / "style.css").read_text(encoding="utf-8")

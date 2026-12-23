@@ -20,6 +20,7 @@
   </header>
 
   <div id="banner" class="banner hidden" role="alert"></div>
+  <div id="stt-risk-banner" class="banner hidden" role="alert"></div>
 
   <main>
     <section class="panel" id="status-section">
@@ -42,6 +43,47 @@
           <tbody id="subtitles-body"></tbody>
         </table>
       </div>
+    </section>
+
+    <section class="panel" id="assistant-section">
+      <div class="section-head">
+        <h2>桌面语音助手</h2>
+        <span id="assistant-state-pill" class="pill">加载中…</span>
+      </div>
+      <p class="subtle">
+        常驻麦克风，自定义唤醒词与本地声纹验证。只有已登记声纹的人能使用指令；验证失败的音频、文本和比对结果不会保留，也不会写入日志。
+      </p>
+      <div class="assistant-grid">
+        <label class="field">
+          <span>唤醒词（2～10 个字，推荐 3 个字以上）</span>
+          <input id="assistant-wake-word" type="text" maxlength="10" autocomplete="off">
+        </label>
+        <label class="field">
+          <span>麦克风设备（留空为系统默认）</span>
+          <input id="assistant-input-device" type="text" autocomplete="off">
+        </label>
+        <label class="field">
+          <span>输出设备（留空为系统默认）</span>
+          <input id="assistant-output-device" type="text" autocomplete="off">
+        </label>
+      </div>
+      <p id="assistant-wake-hint" class="hint"></p>
+      <label class="field">
+        <span><input id="assistant-enabled" type="checkbox"> 启用桌面语音助手</span>
+      </label>
+      <label class="field">
+        <span><input id="assistant-memory" type="checkbox"> 允许助手对话进入长期记忆</span>
+      </label>
+      <div class="save-status">
+        <button id="assistant-save" class="primary" type="button">保存语音助手设置</button>
+        <button id="assistant-enroll" type="button">授权并录入声纹</button>
+        <button id="assistant-delete" type="button">删除本地声纹</button>
+      </div>
+      <div id="assistant-status" class="subtle"></div>
+      <div id="assistant-message" class="save-status subtle" role="status"></div>
+      <p class="subtle">
+        声纹特征只保存在插件本机数据目录，不上传。原始录音只用于提取声纹，完成后立即丢弃。助手只允许使用本地 STT；若全局仍选择了云端 STT，通话页上方会显示风险提示，但语音助手不会启动。
+      </p>
     </section>
 
     <section class="panel" id="emotions-section">
@@ -119,6 +161,26 @@
     </div>
   </div>
 
+  <div id="assistant-consent-backdrop" class="backdrop hidden">
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="assistant-consent-title">
+      <h2 id="assistant-consent-title">授权采集声纹</h2>
+      <p>为验证语音指令是否来自授权用户，需要采集并保存您的声纹特征。</p>
+      <ul class="assistant-consent-list">
+        <li>声纹信息只保存在本机，不会上传，也不会写入日志或 QQ 会话。</li>
+        <li>原始录音只用于提取声纹，提取完成后立即自动丢弃，不保存、不回放。</li>
+        <li>您可以随时删除声纹；删除后语音助手不会响应，直到重新授权录入。</li>
+        <li>未授权人员的语音不得被用于建立声纹档案；验证失败产生的临时音频、文本和比对结果不会被保留，也不会写入日志。</li>
+        <li>授权前不会开始录音。</li>
+      </ul>
+      <p id="assistant-consent-countdown" class="subtle">请阅读以上说明。</p>
+      <div class="assistant-consent-actions">
+        <button id="assistant-consent-cancel" type="button">取消</button>
+        <button id="assistant-consent-confirm" class="primary" type="button" disabled>阅读并授权（10 秒后可确认）</button>
+      </div>
+    </div>
+  </div>
+
   <script type="module" src="./app.js"></script>
+  <script type="module" src="./assistant.js"></script>
 </body>
 </html>

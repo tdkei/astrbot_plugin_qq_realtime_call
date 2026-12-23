@@ -38,6 +38,13 @@ PERSONA_RESOLUTION_TIMEOUT_SECONDS = 5.0
 
 DEFAULT_ERROR_REPLY = "抱歉，我这边刚刚没听清，你可以再说一遍吗？"
 
+DEFAULT_ASSISTANT_SYSTEM_PROMPT = (
+    "你是一个常驻桌面的语音助手。请用自然、口语化的中文直接回应对方的请求，"
+    "一次只说一到三句，句子尽量短，方便语音合成。"
+    "不要使用 Markdown、列表、标题、代码块、表情符号或括号里的动作描写，"
+    "不要朗读网址，也不要假装执行你做不到的操作。"
+)
+
 DEFAULT_CONTACT_TITLE = ""
 DEFAULT_OUTPUT_DEVICE = "CABLE Input"
 DEFAULT_CALL_WINDOW_TITLE = "语音通话"

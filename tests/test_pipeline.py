@@ -667,6 +667,24 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(outcomes[0]["completed"])
 
 
+    async def test_utterance_gate_drops_text_before_history_and_llm(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            seen: list[tuple[np.ndarray, str]] = []
+
+            async def gate(utterance, transcript):
+                seen.append((utterance.samples.copy(), transcript))
+                return None
+
+            pipeline, _stt, llm, _tts, _spoken, history = make_custom_pipeline(
+                tmp, utterance_gate=gate
+            )
+            await pipeline.handle_utterance(make_utterance())
+            self.assertEqual(len(seen), 1)
+            self.assertEqual(seen[0][1], "你好")
+            self.assertEqual(llm.calls, [])
+            self.assertEqual(history.messages, [])
+
+
 class LLMStreamAdapterTests(unittest.IsolatedAsyncioTestCase):
     async def test_chunks_then_final_are_not_duplicated(self) -> None:
         class Provider:

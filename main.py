@@ -30,6 +30,7 @@ from .core.llm_tools import (
 from .core.manager import CallError, VoiceCallManager
 from .core.providers import ProviderResolutionError
 from .core.prompting import configured_include_memory, configured_persona_mode
+from .core.voice_assistant import VoiceAssistantManager
 from .core.voice_messages import VoiceMessageService
 
 PLUGIN_NAME = "astrbot_plugin_qq_realtime_call"
@@ -63,7 +64,9 @@ _HELP_TEXT = """QQ 实时语音通话用法（仅私聊可用）
 通话进行中，LLM 可以通过 end_qq_voice_call 工具结束通话。
 人格/记忆与 TTS 情绪参考音频配置见 README。
 在 AstrBot WebUI 的“扩展功能”中打开“通话控制台”，可查看实时状态、
-管理 TTS profile、导入参考音频与试听。
+管理 TTS profile、导入参考音频与试听。控制台也提供可选的桌面语音助手：
+自定义唤醒词、本地声纹授权录入、删除与状态查看。
+注意：云端 STT 会把语音发给第三方，存在泄露风险；语音助手仅支持本地 STT。
 
 要求：Windows 桌面 QQ 已登录；TTS 输出设备设为虚拟声卡（如 CABLE Input），
 Windows 默认录音设为对应录音端（如 CABLE Output，新版 QQ 跟随系统默认）。
@@ -85,6 +88,12 @@ class QQRealtimeCallPlugin(Star):
             context=context,
             config=self.config,
             data_dir=self.data_dir,
+        )
+        self.assistant = VoiceAssistantManager(
+            context=context,
+            config=self.config,
+            data_dir=self.data_dir,
+            call_manager=self.manager,
         )
         self.voice_messages = VoiceMessageService(
             context=context,
@@ -112,8 +121,16 @@ class QQRealtimeCallPlugin(Star):
             self._started = True
         except Exception as exc:
             logger.exception("[voice-call] 启动插件管理器失败：%s", exc)
+        try:
+            await self.assistant.initialize()
+        except Exception as exc:
+            logger.exception("[voice-assistant] 启动语音助手失败：%s", exc)
 
     async def terminate(self) -> None:
+        try:
+            await self.assistant.shutdown()
+        except Exception as exc:
+            logger.warning("[voice-assistant] 停止语音助手时出错：%s", exc)
         try:
             await self.manager.shutdown()
         except Exception as exc:

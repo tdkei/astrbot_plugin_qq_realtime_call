@@ -10,6 +10,40 @@ from .config_utils import cfg_get
 from .whisper_guard import ensure_local_whisper_serialized
 
 
+LOCAL_STT_PROVIDER_TYPES = frozenset(
+    {
+        "openai_whisper_selfhost",
+        "sensevoice_stt_selfhost",
+    }
+)
+
+
+def stt_is_local(provider_type: str) -> bool:
+    """Return True only for STT adapters known to run entirely locally."""
+
+    return str(provider_type or "").strip().lower() in LOCAL_STT_PROVIDER_TYPES
+
+
+def stt_privacy_info(
+    provider_id: str = "",
+    provider_type: str = "",
+) -> dict[str, Any]:
+    local = stt_is_local(provider_type)
+    warning = ""
+    if not local:
+        label = provider_id or provider_type or "当前 STT Provider"
+        warning = (
+            f"当前使用 {label}。语音会发送到该服务提供方，可能被留存或处理，"
+            "存在隐私泄露风险；如希望音频只在本地处理，请改用本地 STT。"
+        )
+    return {
+        "id": str(provider_id or ""),
+        "type": str(provider_type or ""),
+        "local": local,
+        "warning": warning,
+    }
+
+
 
 class ProviderResolutionError(RuntimeError):
     """No usable AstrBot provider could be resolved."""

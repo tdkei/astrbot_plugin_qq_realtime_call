@@ -140,6 +140,9 @@ class CallPipeline:
         on_subtitle: Callable[[dict[str, Any]], None] | None = None,
         on_turn_finished: Callable[[dict[str, Any]], None] | None = None,
         peer_label: str = "",
+        utterance_gate: (
+            Callable[[Utterance, str], Awaitable[str | None]] | None
+        ) = None,
     ) -> None:
         self.providers = providers
         self.history = history
@@ -155,6 +158,7 @@ class CallPipeline:
         self.on_subtitle = on_subtitle
         self.on_turn_finished = on_turn_finished
         self.peer_label = str(peer_label or "").strip()
+        self.utterance_gate = utterance_gate
 
     async def handle_utterance(
         self,
@@ -211,6 +215,22 @@ class CallPipeline:
             if not transcript or not is_meaningful_transcript(transcript):
                 logger.debug("[voice-call] 忽略空或无效的转写结果")
                 return
+            if self.utterance_gate is not None:
+                try:
+                    admitted = await self.utterance_gate(utterance, transcript)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.warning(
+                        "[voice-call] 语音输入门控失败，已丢弃本轮：%s",
+                        type(exc).__name__,
+                    )
+                    return
+                if admitted is None:
+                    return
+                transcript = clean_transcript(str(admitted))
+                if not transcript or not is_meaningful_transcript(transcript):
+                    return
             if self.settings.log_transcripts:
                 peer_prefix = f"[{self.peer_label}] " if self.peer_label else ""
                 logger.info("[voice-call] 对方%s: %s", peer_prefix, transcript)

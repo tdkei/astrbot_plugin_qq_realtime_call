@@ -59,6 +59,9 @@ class VoiceCallSession:
         on_subtitle: Callable[[dict[str, Any]], None] | None = None,
         on_turn_finished: Callable[[dict[str, Any]], None] | None = None,
         wait_for_answer: bool = False,
+        utterance_gate: (
+            Callable[[Utterance, str], Awaitable[str | None]] | None
+        ) = None,
     ) -> None:
         self.providers = providers
         self.config = config
@@ -228,6 +231,7 @@ class VoiceCallSession:
             tts_overlay=self.tts_overlay,
             on_subtitle=on_subtitle,
             on_turn_finished=on_turn_finished,
+            utterance_gate=utterance_gate,
             peer_label=(
                 f"{self.peer.display_name or self.peer.qq or '未知'}/"
                 f"{self.peer.relation}"

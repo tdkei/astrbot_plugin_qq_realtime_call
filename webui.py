@@ -22,7 +22,7 @@ from .core.audio_edit import (
     install_ffmpeg_package,
 )
 from .core.audio_file_picker import pick_audio_file
-from .core.config_utils import cfg_get
+from .core.config_utils import as_bool, cfg_get
 from .core.emotion import EmotionRegistry, strip_emotion_tags
 from .core.profile_edit import (
     migrate_legacy_emotion_refs,
@@ -32,6 +32,8 @@ from .core.profile_edit import (
 from .core.providers import ProviderResolutionError, resolve_provider_bundle
 from .core.tts_overlay import EmotionTTSService, is_gsv_provider
 from .core.tts_profiles import TTSProfileRegistry, effective_emotion_registry
+from .core.voice_assistant import validate_wake_word
+from .core.voiceprint import VoiceprintError
 
 try:  # AstrBot plugins expose this proxy only inside a request handler.
     from astrbot.api.web import error_response, json_response, request
@@ -89,6 +91,7 @@ class CallPageApi:
         self.context = plugin.context
         self.config = plugin.config
         self.manager = plugin.manager
+        self.assistant = getattr(plugin, "assistant", None)
         self.data_dir = Path(plugin.data_dir)
         self._reload_task: asyncio.Task | None = None
         self._ffmpeg_install_task: asyncio.Task | None = None
@@ -163,6 +166,36 @@ class CallPageApi:
                 "通话页：用 FFmpeg 裁剪/调整参考音频",
             ),
             ("page/preview", self.page_preview, ["POST"], "通话页：试听合成"),
+            (
+                "page/assistant/status",
+                self.page_assistant_status,
+                ["GET"],
+                "语音助手：读取状态",
+            ),
+            (
+                "page/assistant/save",
+                self.page_assistant_save,
+                ["POST"],
+                "语音助手：保存设置并热重载",
+            ),
+            (
+                "page/assistant/voiceprint/consent",
+                self.page_assistant_voiceprint_consent,
+                ["POST"],
+                "语音助手：生成声纹授权提示",
+            ),
+            (
+                "page/assistant/voiceprint/enroll",
+                self.page_assistant_voiceprint_enroll,
+                ["POST"],
+                "语音助手：授权确认后录入声纹",
+            ),
+            (
+                "page/assistant/voiceprint/delete",
+                self.page_assistant_voiceprint_delete,
+                ["POST"],
+                "语音助手：删除本地声纹",
+            ),
         )
         for suffix, handler, methods, description in routes:
             register(
@@ -220,6 +253,147 @@ class CallPageApi:
             return json_response(self._status_payload())
         except Exception as exc:
             logger.exception("[voice-call] 页面状态读取失败：%s", exc)
+            return self._public_error(exc)
+
+    # ----------------------------------------------------------------- assistant
+    def _assistant_or_error(self) -> tuple[Any, Any | None]:
+        assistant = self.assistant
+        if assistant is None:
+            return None, error_response("语音助手模块不可用", status_code=503)
+        return assistant, None
+
+    async def page_assistant_status(self):
+        denied = self._forbidden()
+        if denied is not None:
+            return denied
+        assistant, error = self._assistant_or_error()
+        if error is not None:
+            return error
+        try:
+            payload = dict(assistant.status())
+            payload["available"] = True
+            return json_response(payload)
+        except Exception as exc:
+            logger.exception("[voice-assistant] 页面状态读取失败：%s", exc)
+            return self._public_error(exc)
+
+    async def page_assistant_save(self):
+        denied = self._forbidden()
+        if denied is not None:
+            return denied
+        payload, error = await self._json_body()
+        if error is not None:
+            return error
+        assert payload is not None
+        current = cfg_get(self.config, "assistant", {})
+        assistant_cfg = dict(current) if isinstance(current, dict) else {}
+        wake_word = str(payload.get("wake_word", "") or "").strip()
+        problem = validate_wake_word(wake_word)
+        if problem:
+            return error_response(problem, status_code=400)
+        assistant_cfg.update(
+            {
+                "enabled": as_bool(payload.get("enabled"), False),
+                "wake_word": wake_word,
+                "memory_enabled": as_bool(
+                    payload.get("memory_enabled"), False
+                ),
+                "input_device": str(
+                    payload.get("input_device", "") or ""
+                ).strip(),
+                "output_device": str(
+                    payload.get("output_device", "") or ""
+                ).strip(),
+            }
+        )
+        try:
+            save_async = getattr(self.config, "save_config_async", None)
+            if callable(save_async):
+                saved = await save_async({"assistant": assistant_cfg})
+                if saved is False:
+                    return error_response(
+                        "配置写入失败，请查看 AstrBot 日志", status_code=500
+                    )
+            else:
+                save = getattr(self.config, "save_config", None)
+                if not callable(save):
+                    return error_response("当前配置对象不支持保存", status_code=500)
+                save({"assistant": assistant_cfg})
+        except Exception as exc:
+            logger.exception("[voice-assistant] 保存设置失败：%s", exc)
+            return self._public_error(exc)
+        result: dict[str, Any] = {"saved": True}
+        reloader = getattr(self.context, "reload_star", None)
+        if not callable(reloader):
+            result["reload"] = {"supported": False}
+            return json_response(result)
+        if self.manager.is_active():
+            self._schedule_reload_after_call()
+            result["reload"] = {
+                "supported": True,
+                "scheduled": True,
+                "message": "已保存；当前通话结束后自动热重载",
+            }
+            return json_response(result)
+        ok, err = await reloader(PLUGIN_NAME)
+        result["reload"] = {
+            "supported": True,
+            "scheduled": False,
+            "ok": bool(ok),
+            "error": err,
+        }
+        if not ok:
+            logger.warning("[voice-assistant] 保存后热重载失败：%s", err)
+        return json_response(result)
+
+    async def page_assistant_voiceprint_consent(self):
+        denied = self._forbidden()
+        if denied is not None:
+            return denied
+        assistant, error = self._assistant_or_error()
+        if error is not None:
+            return error
+        try:
+            return json_response(assistant.issue_voiceprint_consent())
+        except Exception as exc:
+            logger.exception("[voice-assistant] 创建声纹授权失败：%s", exc)
+            return self._public_error(exc)
+
+    async def page_assistant_voiceprint_enroll(self):
+        denied = self._forbidden()
+        if denied is not None:
+            return denied
+        assistant, error = self._assistant_or_error()
+        if error is not None:
+            return error
+        payload, error = await self._json_body()
+        if error is not None:
+            return error
+        assert payload is not None
+        token = str(payload.get("token") or "").strip()
+        if not token:
+            return error_response("缺少声纹授权令牌，请重新打开授权提示框", status_code=400)
+        try:
+            return json_response(await assistant.enroll_voiceprint(token))
+        except VoiceprintError as exc:
+            return error_response(str(exc), status_code=400)
+        except Exception as exc:
+            logger.exception("[voice-assistant] 声纹录入失败：%s", exc)
+            return self._public_error(exc)
+
+    async def page_assistant_voiceprint_delete(self):
+        denied = self._forbidden()
+        if denied is not None:
+            return denied
+        assistant, error = self._assistant_or_error()
+        if error is not None:
+            return error
+        try:
+            return json_response(
+                {"deleted": await assistant.delete_voiceprint()}
+            )
+        except Exception as exc:
+            logger.exception("[voice-assistant] 删除声纹失败：%s", exc)
             return self._public_error(exc)
 
     # ----------------------------------------------------------------- bootstrap

@@ -319,6 +319,26 @@ tbody tr:last-child td { border-bottom: none; }
 }
 .dialog h3 { margin-top: 0; }
 .dialog-close { position: absolute; right: 12px; top: 10px; font-size: 20px; line-height: 1; padding: 2px 8px; border: none; }
+
+.assistant-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  align-items: end;
+  margin-bottom: 10px;
+}
+.assistant-consent-list { padding-left: 20px; margin: 10px 0; }
+.assistant-consent-list li { margin: 6px 0; }
+.assistant-consent-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+button:disabled { opacity: 0.55; cursor: not-allowed; }
+@media (max-width: 900px) {
+  .assistant-grid { grid-template-columns: 1fr; }
+}
 .picker-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px; margin-top: 10px; }
 .picker-item { text-align: left; overflow-wrap: anywhere; }
 .import-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
