@@ -43,7 +43,8 @@
 
 ## 支持的 STT / TTS 模型
 
-插件不内置模型，直接复用 AstrBot 已启用的 Provider：
+插件不内置 STT / TTS 模型，直接复用 AstrBot 已启用的 Provider。桌面语音助手另需
+本地 CAM++ 声纹模型（见下文「桌面语音助手」）。
 
 | 用途 | 支持范围 | 能力 |
 | --- | --- | --- |
@@ -124,6 +125,9 @@ AstrBot 和 QQ 必须在同一个 Windows 登录会话中（不能把 AstrBot �
   轮次不进入反思。
 - **自检**：`/voicecall selftest` 用本地 TTS 合成一句话，再用本地 STT 回听，
   验证两台本地模型和插件调用路径。
+- **桌面语音助手**（可选、默认关闭）：后台常驻麦克风、自定义 2～10 字唤醒词、
+  本地声纹验证、15 秒追问窗口，以及可选的 AstrBot 插件 / MCP 工具调用。详见下文
+  「桌面语音助手」。
 - **语音消息备用模式**（可选、默认关闭）：QQ 语音消息 → STT → LLM → TTS →
   发送一条 QQ 语音消息。不依赖通话窗口，适合先验证模型链路。
 
@@ -210,8 +214,8 @@ AstrBot 和 QQ 必须在同一个 Windows 登录会话中（不能把 AstrBot �
 工具」复选框单独开关；保存后会热重载。只有通过声纹验证的指令才会带着工具集
 进入 LLM 请求，声纹验证失败时不会调用任何工具。
 
-- 开启后，语音助手会获得 AstrBot 当前已激活的插件 / MCP 函数工具（与普通
-  AstrBot 对话的 FunctionTool 工具集一致），并按 AstrBot 的工具权限设置执行；
+- 开启后，语音助手会获得 AstrBot `FunctionToolManager` 中已激活的插件 / MCP
+  函数工具，并按 AstrBot 的工具权限设置执行；
   只有主人 QQ 在 `admins_id` 中时才会获得管理员身份，管理员工具仍受权限限制。
 - 本插件自己的 `start_qq_voice_call` / `end_qq_voice_call` **不会**提供给桌面
   语音助手，避免桌面助手与 QQ 通话控制互相干扰。
@@ -222,12 +226,27 @@ AstrBot 和 QQ 必须在同一个 Windows 登录会话中（不能把 AstrBot �
   不记录参数内容或工具返回原文。工具自身记录什么由该工具决定。
 - 工具需要使用当前 AstrBot 已激活的插件 / MCP 工具；没有可用工具时，界面会
   显示数量为 0，语音助手仍可进行普通 LLM 对话。尚未接入 AstrBot 原生核心运行时
-  工具或技能。工具收到的是基于主人 QQ 生成本地语音助手事件，不包括 QQ 原消息
+  工具或技能。工具收到的是基于主人 QQ 生成的本地语音助手事件，不包括 QQ 原消息
   原文或完整群聊上下文，依赖这些内容的工具可能不可用。
 
 启用 `assistant.memory_enabled`（默认 `false`）后，只有通过声纹验证并成功完成
 的助手对白才会按现有记忆插件流程写入长期记忆。它需要已有主人会话上下文；缺少
 该上下文时网页会提示记忆写入暂不可用。不能通过开启记忆绕过声纹验证。
+
+### 语音助手配置字段
+
+| 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `assistant.enabled` | `false` | 启用后会在后台常驻占用所选麦克风并等待唤醒词。 |
+| `assistant.wake_word` | `你好助手` | 2～10 个字，推荐 3 个字以上；2 个字会在页面显示提醒。 |
+| `assistant.follow_up_seconds` | `15` | 回答后的追问窗口，范围 5～60 秒；窗口内每句话仍会重新验证声纹。 |
+| `assistant.input_device` | 空 | 麦克风设备名或唯一子串；留空使用系统默认设备。 |
+| `assistant.output_device` | 空 | 输出设备名或唯一子串；留空使用系统默认扬声器。 |
+| `assistant.memory_enabled` | `false` | 仅将通过声纹验证并成功完成的助手对白写入长期记忆。 |
+| `assistant.enable_tools` | `false` | 允许助手调用 AstrBot 已激活的插件 / MCP 工具。 |
+| `assistant.voiceprint_threshold` | `0.55` | 本地声纹余弦相似度阈值，范围 0～1；越高越严格，也更容易误拒本人。 |
+| `assistant.voiceprint_model_path` | 空 | CAM++ 声纹模型的本地路径；留空时使用插件数据目录下的默认路径。 |
+| `assistant.system_prompt` | 内置助手提示词 | 未取得 AstrBot 人格时使用的语音助手系统提示词。 |
 
 ### 云端 STT 隐私提示
 
@@ -294,6 +313,11 @@ conversation:
 - `stt_provider_id` 填 AstrBot 中语音转文字 Provider 的 **ID**，不是显示名。
   留空或找不到时，插件会优先自动选择 `openai_whisper_selfhost` 类型或 id 为
   `whisper_selfhost` 的 Provider。
+- **云端 STT 隐私警告**：如果选择云端 STT，你和通话对方的语音都会发送给第三方
+  服务，可能被留存或处理，存在隐私泄露风险；设置项和通话控制台顶部会提示。
+  桌面语音助手**只接受本地 STT**，当前识别的 Provider 类型为
+  `openai_whisper_selfhost` 或 `sensevoice_stt_selfhost`；使用其他类型（包括
+  云端类型）时助手会拒绝启动。
 - `tts_provider_id` 类似。找不到时优先选择 `gsv_tts_selfhost` /
   `gpt_sovits` 类型的本地 TTS。
 - 即使 AstrBot 全局“自动 TTS 回复”是关闭的，插件仍会直接调用 TTS Provider；
@@ -981,9 +1005,11 @@ conversation:
   最近主人私聊/单实例推断，仍然无法判断就记录 warning 并跳过自动监听（不会
   猜一个实例串台）。此时可在对应机器人私聊里用 `/voicecall listen` 指定实例；
   外呼、命令和 LLM 工具都有事件 self_id，不受此限制。
-- 本次发布在 AstrBot 4.30.5 上验证了插件导入、配置校验、Provider 自检与模拟
-  通话管线；真实 QQ 通话窗口的按钮、音频设备路由与虚拟声卡需要在部署机做一次
-  短通话验收，不同 QQ 版本可能仍需调整界面配置。
+- 本次发布在 AstrBot 4.30.5 上验证了插件导入、配置校验、Provider 自检、模拟
+  通话管线、桌面语音助手启停、AstrBot 工具发现与 WebUI 授权倒计时。自动测试使用
+  模拟音频 / 声纹，没有用真人麦克风完成声纹录入和唤醒验收；真实 QQ 通话窗口的
+  按钮、音频设备路由与虚拟声卡也需要在部署机做一次短通话验收，不同 QQ 版本可能
+  仍需调整界面配置。
 
 ## 开发与测试
 
@@ -1005,7 +1031,7 @@ STT→LLM→TTS 管线的分句/打断/错误回退、配置默认值、WAV 读�
 鉴权与 profile 校验、目录导入解析、参考音频 3~10 秒时长校验、FFmpeg 节点
 音量分析与裁剪/增益编辑、Windows 原生文件选择、悬浮保存与未保存离开提示、
 显存缓存清理、播放期间的 barge-in、语音助手工具调用与 4 轮工具循环、后台常驻
-麦克风声明。当前共 245 项
+麦克风声明、错误报告脱敏。当前共 245 项
 单元/集成测试。
 
 真实通话验收建议：
@@ -1015,6 +1041,18 @@ STT→LLM→TTS 管线的分句/打断/错误回退、配置默认值、WAV 读�
 3. 手动拨通并 `/voicecall listen`，确认能识别、能听到 TTS；
 4. 再测试 `/voicecall call` 和外呼坐标 / UI Automation；
 5. 最后才开启 `auto_answer`，并先使用只有自己的 QQ 号。
+
+桌面语音助手验收建议：
+
+1. 确认默认路径或 `assistant.voiceprint_model_path` 指向的 CAM++ 模型存在，且
+   `providers.stt_provider_id` 是本地 STT；
+2. 打开控制台，确认模型就绪、声纹未登记，再执行一次 10 秒授权倒计时和 5 秒
+   声纹录入；确认状态变为已登记；
+3. 用本人的声音测试唤醒词、独立指令和回答后的追问；确认陌生人或未登记声纹不会
+   触发助手，超时后回到待机；
+4. 如需工具调用，先打开 `assistant.enable_tools`，从只读、无副作用的工具开始，
+   再测试需要副作用的工具；
+5. 删除声纹，确认助手不再响应；再关闭助手，确认后台常驻麦克风已释放。
 
 ## 文件结构
 
@@ -1027,6 +1065,7 @@ astrbot_plugin_qq_realtime_call/
 │   └── call-console/        # 原生 HTML/CSS/JS 通话控制台
 │       ├── index.html
 │       ├── app.js
+│       ├── assistant.js     # 桌面语音助手状态与声纹授权
 │       └── style.css
 ├── metadata.yaml
 ├── _conf_schema.json
@@ -1036,6 +1075,16 @@ astrbot_plugin_qq_realtime_call/
 │   ├── audio_validation.py  # 参考音频 3~10 秒时长探测与过滤
 │   ├── audio_edit.py        # FFmpeg 节点音量分析、裁剪/增益编辑与安装器
 │   ├── audio_file_picker.py # Windows 原生打开文件对话框
+│   ├── assistant_tools.py   # 桌面助手的 AstrBot 工具发现/执行桥接
+│   ├── config_utils.py      # 配置读取与数值/布尔解析
+│   ├── conversation.py      # 对话历史裁剪
+│   ├── defaults.py          # 默认提示词与限制
+│   ├── intent.py            # 文字指令意图识别
+│   ├── llm_stream.py        # AstrBot LLM 流式/工具调用适配
+│   ├── text_utils.py        # 文本清理与语音切句
+│   ├── voice_assistant.py   # 桌面语音助手状态机/授权/记忆
+│   ├── voiceprint.py        # CAM++ 声纹特征与本机存储
+│   ├── whisper_guard.py     # 本地 Whisper 串行推理保护
 │   ├── vad.py               # WebRTC/能量 VAD 与断句
 │   ├── pipeline.py          # STT→流式 LLM→逐句 TTS→播放
 │   ├── session.py           # 单通电话的音频线程与打断
@@ -1063,7 +1112,8 @@ astrbot_plugin_qq_realtime_call/
 ## 致谢与许可
 
 本项目为 AstrBot 编写，使用 SoundCard、uiautomation、PyWin32、WebRTC VAD、
-OpenAI Whisper 与 GPT-SoVITS。社区中 Windows 桌面 QQ 通话与本地音频接入的
+OpenAI Whisper、GPT-SoVITS、sherpa-onnx 与 CAM++ 3D-Speaker 模型。社区中
+Windows 桌面 QQ 通话与本地音频接入的
 公开探索（例如 `YukineYuuna/astrbot_plugin_qq_call` 和
 `mmmmm406/qq-voice-call-bridge`）为本插件的设计提供了参考，但本仓库不包含
 这些项目的代码或二进制。
@@ -1091,10 +1141,10 @@ OpenAI Whisper 与 GPT-SoVITS。社区中 Windows 桌面 QQ 通话与本地音�
   语音指令可调用 AstrBot 已激活的插件 / MCP 工具并最多连续 4 轮；本插件的 QQ
   拨号、挂断工具不会提供给助手。工具权限仍由 AstrBot 控制，日志只记工具名和
   通用异常类型，不记录参数或返回原文。
-- 控制台支持导出错误报告；报告只包含通用诊断信息，不包含音频、转写文本、声纹
-  特征或相似度分数。
 - 增加云端 STT 隐私提示：设置项提示和通话控制台会说明语音会发送给第三方并可能
   被留存。语音助手仅允许本地 STT；通话部分仍可自行选择但会明确警告。
+- 控制台支持导出错误报告；报告只包含通用诊断信息，不包含音频、转写文本、声纹
+  特征或相似度分数。
 
 ### v1.7.3
 
