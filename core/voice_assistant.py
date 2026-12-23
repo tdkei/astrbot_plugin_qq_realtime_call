@@ -18,6 +18,8 @@ from typing import Any
 
 from astrbot.api import logger
 
+from .assistant_tools import build_assistant_tool_driver
+from .call_context import OwnerEventSnapshot
 from .config_utils import as_bool, as_float, cfg_get
 from .defaults import DEFAULT_ASSISTANT_SYSTEM_PROMPT
 from .memory_writeback import MemoryWritebackService
@@ -111,6 +113,7 @@ class AssistantSettings:
     voiceprint_threshold: float = 0.55
     voiceprint_model_path: str = ""
     system_prompt: str = DEFAULT_ASSISTANT_SYSTEM_PROMPT
+    enable_tools: bool = False
 
     @classmethod
     def from_config(cls, config: Any) -> "AssistantSettings":
@@ -134,6 +137,9 @@ class AssistantSettings:
             ).strip(),
             memory_enabled=as_bool(
                 cfg_get(config, "assistant.memory_enabled", False), False
+            ),
+            enable_tools=as_bool(
+                cfg_get(config, "assistant.enable_tools", False), False
             ),
             voiceprint_threshold=as_float(
                 cfg_get(config, "assistant.voiceprint_threshold", 0.55),
@@ -191,6 +197,9 @@ class VoiceAssistantManager:
         self._runtime_config: dict[str, Any] = {}
         self._consent_tokens: dict[str, float] = {}
         self._diagnostics: deque[dict[str, Any]] = deque(maxlen=40)
+        self._tool_driver: Any | None = None
+        self._tool_names: tuple[str, ...] = ()
+        self._tool_error = ""
         self._started_at = 0.0
         self._stopped_at = 0.0
 
@@ -271,6 +280,46 @@ class VoiceAssistantManager:
         runtime["conversation"] = conversation
         return runtime
 
+    def _tool_owner_snapshot(
+        self,
+        snapshot: OwnerEventSnapshot | None,
+        owner_qq: str,
+    ) -> OwnerEventSnapshot | None:
+        """Find an identity for tools even before the first QQ message after reload."""
+
+        if snapshot is not None:
+            return snapshot
+        manager = self.call_manager
+        if manager is not None:
+            ids_getter = getattr(manager, "_known_bot_self_ids", None)
+            resolver = getattr(manager, "_owner_snapshot_from_platform", None)
+            if callable(ids_getter) and callable(resolver):
+                try:
+                    ids = list(ids_getter() or [])
+                except Exception:
+                    ids = []
+                for self_id in ids:
+                    try:
+                        found = resolver(self_id)
+                    except Exception:
+                        found = None
+                    if found is not None:
+                        return found
+        if not owner_qq:
+            return None
+        # A minimal local identity still lets tools that only need the owner
+        # context run.  Tools tied to a specific bot account can require the
+        # next owner QQ message to restore a full snapshot.
+        return OwnerEventSnapshot(
+            umo=f"voice_assistant:FriendMessage:{owner_qq}",
+            platform_id="voice_assistant",
+            platform_name="aiocqhttp",
+            session_id=owner_qq,
+            self_id="voice_assistant",
+            sender_id=owner_qq,
+            sender_name=owner_qq,
+        )
+
     async def start(self) -> bool:
         async with self._lifecycle_lock:
             if self.session is not None:
@@ -280,6 +329,9 @@ class VoiceAssistantManager:
             self.settings = AssistantSettings.from_config(self.config)
             self.model_path = self._resolve_model_path(self.settings)
             self.last_error = ""
+            self._tool_driver = None
+            self._tool_names = ()
+            self._tool_error = ""
             self._suspended_for_call = False
             if self._shutting_down or not self.settings.enabled:
                 self._state = "disabled"
@@ -336,6 +388,30 @@ class VoiceAssistantManager:
                 getter = getattr(self.call_manager, "current_owner_snapshot", None)
                 if callable(getter):
                     snapshot = getter()
+            owner_qq = str(cfg_get(self.config, "owner_qq", "") or "").strip()
+            if self.settings.enable_tools:
+                tool_snapshot = self._tool_owner_snapshot(snapshot, owner_qq)
+                if tool_snapshot is None:
+                    self._tool_error = (
+                        "已开启工具调用，但缺少主人 QQ 身份，无法创建工具上下文。"
+                    )
+                else:
+                    self._tool_driver = build_assistant_tool_driver(
+                        context=self.context,
+                        snapshot=tool_snapshot,
+                        owner_qq=owner_qq,
+                    )
+                    if self._tool_driver is None:
+                        self._tool_error = "已开启工具调用，但没有可用的 AstrBot 工具。"
+                    else:
+                        self._tool_names = self._tool_driver.names
+                if self._tool_error:
+                    logger.warning("[voice-assistant] %s", self._tool_error)
+                else:
+                    logger.info(
+                        "[voice-assistant] 工具调用已开启：%d 个工具",
+                        len(self._tool_names),
+                    )
             session: VoiceCallSession | None = None
             try:
                 session = VoiceCallSession(
@@ -345,9 +421,14 @@ class VoiceAssistantManager:
                     data_dir=self.data_dir / "assistant" / "session",
                     reason="assistant",
                     call_hwnd=None,
-                    astrbot_context=self.context if snapshot is not None else None,
+                    astrbot_context=(
+                        self.context
+                        if snapshot is not None or self._tool_driver is not None
+                        else None
+                    ),
                     owner_snapshot=snapshot,
                     llm_tools=None,
+                    assistant_tool_driver=self._tool_driver,
                     hangup_callback=None,
                     weight_manager=None,
                     instance_id=(
@@ -384,6 +465,9 @@ class VoiceAssistantManager:
         async with self._lifecycle_lock:
             session = self.session
             self.session = None
+            self._tool_driver = None
+            self._tool_names = ()
+            self._tool_error = ""
             self._awake_until = 0.0
             if session is None:
                 if not self.settings.enabled or self._shutting_down:
@@ -725,6 +809,11 @@ class VoiceAssistantManager:
                 else 0.0
             ),
             "memory_enabled": bool(self.settings.memory_enabled),
+            "tools_enabled": bool(self.settings.enable_tools),
+            "tools_active": self._tool_driver is not None,
+            "tool_count": len(self._tool_names),
+            "tool_names": list(self._tool_names),
+            "tool_error": self._tool_error,
             "memory_available": bool(
                 self.call_manager is not None
                 and hasattr(self.call_manager, "current_owner_snapshot")
@@ -776,6 +865,9 @@ class VoiceAssistantManager:
                 "last_error": self.last_error,
                 "follow_up_seconds": self.settings.follow_up_seconds,
                 "memory_enabled": bool(self.settings.memory_enabled),
+                "tools_enabled": bool(self.settings.enable_tools),
+                "tools_active": self._tool_driver is not None,
+                "tool_count": len(self._tool_names),
                 "input_device": self.settings.input_device,
                 "output_device": self.settings.output_device,
                 "stt_provider_id": stt_id,

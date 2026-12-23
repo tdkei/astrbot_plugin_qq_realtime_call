@@ -684,6 +684,87 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(llm.calls, [])
             self.assertEqual(history.messages, [])
 
+    async def test_opt_in_tool_driver_runs_tool_loop_then_summarizes(self) -> None:
+        class SequenceToolLLM:
+            def __init__(self) -> None:
+                self.calls: list[dict] = []
+
+            async def text_chat_stream(
+                self,
+                contexts=None,
+                system_prompt=None,
+                request_max_retries=None,
+                func_tool=None,
+            ):
+                self.calls.append(
+                    {
+                        "contexts": [dict(item) for item in (contexts or [])],
+                        "func_tool": func_tool,
+                    }
+                )
+                if len(self.calls) == 1:
+                    yield FakeResponse("好的，我查一下。", is_chunk=True)
+                    yield FakeResponse(
+                        "",
+                        is_chunk=False,
+                        role="tool",
+                        tools_call_name=["lookup_weather"],
+                        tools_call_args=[{"city": "北京"}],
+                        tools_call_ids=["call-1"],
+                    )
+                    return
+                yield FakeResponse("北京今天", is_chunk=True)
+                yield FakeResponse("晴。", is_chunk=True)
+                yield FakeResponse("北京今天晴。", is_chunk=False)
+
+        class ToolDriver:
+            max_rounds = 4
+
+            def __init__(self) -> None:
+                self.toolset = object()
+                self.calls: list[tuple[str, dict]] = []
+
+            def has_tool(self, name: str) -> bool:
+                return name == "lookup_weather"
+
+            async def execute(self, name: str, args: dict) -> str:
+                self.calls.append((name, dict(args)))
+                return "晴，22度"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            driver = ToolDriver()
+            llm = SequenceToolLLM()
+            pipeline, _stt, _llm, _tts, _spoken, history = (
+                make_custom_pipeline(tmp, llm=llm, tool_driver=driver)
+            )
+            await pipeline.handle_utterance(make_utterance())
+
+            self.assertEqual(
+                driver.calls, [("lookup_weather", {"city": "北京"})]
+            )
+            self.assertEqual(len(llm.calls), 2)
+            self.assertIs(llm.calls[0]["func_tool"], driver.toolset)
+            second_context = llm.calls[1]["contexts"]
+            self.assertEqual(second_context[-1]["role"], "tool")
+            self.assertEqual(second_context[-1]["tool_call_id"], "call-1")
+            self.assertEqual(second_context[-1]["content"], "晴，22度")
+            assistant_message = next(
+                item for item in second_context if item.get("tool_calls")
+            )
+            self.assertEqual(assistant_message["content"], "好的，我查一下。")
+            self.assertEqual(
+                assistant_message["tool_calls"][0]["function"]["name"],
+                "lookup_weather",
+            )
+            self.assertIn(
+                '"city": "北京"',
+                assistant_message["tool_calls"][0]["function"]["arguments"],
+            )
+            self.assertEqual(
+                history.messages[-1]["content"],
+                "好的，我查一下。北京今天晴。",
+            )
+
 
 class LLMStreamAdapterTests(unittest.IsolatedAsyncioTestCase):
     async def test_chunks_then_final_are_not_duplicated(self) -> None:

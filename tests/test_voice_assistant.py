@@ -14,6 +14,10 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core.providers import stt_is_local, stt_privacy_info  # noqa: E402
+from core.assistant_tools import (  # noqa: E402
+    AssistantToolDriver,
+    build_assistant_tool_driver,
+)
 from core.call_context import OwnerEventSnapshot  # noqa: E402
 from core.manager import VoiceCallManager  # noqa: E402
 from core.vad import Utterance  # noqa: E402
@@ -126,6 +130,110 @@ class VoiceAssistantTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(status["voiceprint_enrolled"])
             self.assertNotIn("last_user", status)
             self.assertNotIn("last_assistant", status)
+
+    async def test_tools_switch_defaults_off_and_can_be_enabled(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            disabled = VoiceAssistantManager(
+                context=object(), config=make_config(), data_dir=tmp
+            )
+            self.assertFalse(disabled.settings.enable_tools)
+            self.assertFalse(disabled.status()["tools_enabled"])
+            enabled = VoiceAssistantManager(
+                context=object(),
+                config=make_config(enable_tools=True),
+                data_dir=tmp,
+            )
+            self.assertTrue(enabled.settings.enable_tools)
+            self.assertTrue(enabled.status()["tools_enabled"])
+
+    async def test_tool_driver_executes_with_owner_event_context(self) -> None:
+        snapshot = OwnerEventSnapshot(
+            umo="platform_a:FriendMessage:10001",
+            platform_id="platform_a",
+            platform_name="aiocqhttp",
+            session_id="10001",
+            self_id="bot-a",
+            sender_id="10001",
+            sender_name="owner",
+        )
+
+        class FakeTool:
+            name = "echo_tool"
+            active = True
+
+            def __init__(self) -> None:
+                self.event = None
+                self.permissions = None
+                self.args = None
+
+            async def call(self, context, **kwargs):
+                self.event = context.context.event
+                self.permissions = context.context.permissions
+                self.args = kwargs
+                return "echo:" + str(kwargs.get("text", ""))
+
+        tool = FakeTool()
+        driver = AssistantToolDriver(
+            context=SimpleNamespace(
+                get_config=lambda: {"admins_id": ["10001"]}
+            ),
+            snapshot=snapshot,
+            owner_qq="10001",
+            toolset=SimpleNamespace(tools=[tool]),
+        )
+        self.assertEqual(
+            await driver.execute("echo_tool", {"text": "你好"}),
+            "echo:你好",
+        )
+        self.assertEqual(tool.args, {"text": "你好"})
+        event = tool.event
+        self.assertEqual(event.unified_msg_origin, snapshot.umo)
+        self.assertEqual(event.get_sender_id(), "10001")
+        self.assertEqual(event.get_self_id(), "bot-a")
+        self.assertTrue(event.is_private_chat())
+        self.assertEqual(event.role, "admin")
+        self.assertTrue(tool.permissions.is_admin)
+
+    async def test_tool_discovery_excludes_qq_call_and_inactive_tools(self) -> None:
+        from astrbot.core.agent.tool import FunctionTool, ToolSet
+
+        def make_tool(name: str, active: bool = True) -> FunctionTool:
+            return FunctionTool(
+                name=name,
+                description="test " + name,
+                parameters={"type": "object", "properties": {}},
+                active=active,
+            )
+
+        full = ToolSet(
+            tools=[
+                make_tool("lookup_weather"),
+                make_tool("start_qq_voice_call"),
+                make_tool("end_qq_voice_call"),
+                make_tool("inactive_tool", active=False),
+            ]
+        )
+        context = SimpleNamespace(
+            get_config=lambda: {"admins_id": []},
+            get_llm_tool_manager=lambda: SimpleNamespace(
+                get_full_tool_set=lambda: full
+            ),
+        )
+        snapshot = OwnerEventSnapshot(
+            umo="platform_a:FriendMessage:10001",
+            platform_id="platform_a",
+            platform_name="aiocqhttp",
+            session_id="10001",
+            self_id="bot-a",
+            sender_id="10001",
+            sender_name="owner",
+        )
+        driver = build_assistant_tool_driver(
+            context=context, snapshot=snapshot, owner_qq="10001"
+        )
+        self.assertIsNotNone(driver)
+        assert driver is not None
+        self.assertEqual(driver.names, ("lookup_weather",))
 
     async def test_wake_and_each_command_need_speaker_verification(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

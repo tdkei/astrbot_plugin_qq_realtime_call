@@ -10,6 +10,7 @@ from typing import Any, Awaitable, Callable
 from .call_context import OwnerEventSnapshot
 from .config_utils import cfg_get
 from .defaults import (
+    ASSISTANT_TOOLS_SYSTEM_PROMPT,
     MEMORY_HOOK_TIMEOUT_SECONDS,
     PERSONA_MODE_ASTRBOT,
     PERSONA_RESOLUTION_TIMEOUT_SECONDS,
@@ -65,6 +66,8 @@ class CallPromptManager:
         memory_injector: MemoryInjector | None = None,
         memory_timeout: float = MEMORY_HOOK_TIMEOUT_SECONDS,
         peer: PeerIdentity | None = None,
+        assistant_mode: bool = False,
+        assistant_tools_enabled: bool = False,
     ) -> None:
         self.context = context
         self.config = config
@@ -85,6 +88,8 @@ class CallPromptManager:
         self.memory_injector = memory_injector
         self.memory_timeout = memory_timeout
         self.peer = peer
+        self.assistant_mode = bool(assistant_mode)
+        self.assistant_tools_enabled = bool(assistant_tools_enabled)
         self.persona: PersonaResolution | None = None
         self.base_prompt = self.fallback_system_prompt
         self.used_persona = False
@@ -187,12 +192,18 @@ class CallPromptManager:
                         "[voice-call] 记忆注入结果无效，本轮已跳过：%s",
                         exc,
                     )
+        if self.assistant_tools_enabled:
+            system_prompt = (
+                f"{system_prompt.rstrip()}\n\n"
+                f"{ASSISTANT_TOOLS_SYSTEM_PROMPT}"
+            )
         final_prompt = finalize_call_system_prompt(
             system_prompt,
             persona_mode=self.persona_mode,
             emotion_names=self.emotion_names,
             hangup_tool_available=hangup_tool_available,
             peer=self.peer,
+            assistant_mode=self.assistant_mode,
         )
         return PreparedCallPrompt(
             system_prompt=final_prompt,

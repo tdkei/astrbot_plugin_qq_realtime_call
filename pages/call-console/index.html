@@ -50,6 +50,9 @@
         <h2>桌面语音助手</h2>
         <span id="assistant-state-pill" class="pill">加载中…</span>
       </div>
+      <p class="assistant-mic-note">
+        <strong>后台常驻麦克风：</strong>启用后，语音助手会一直在后台占用所选麦克风并监听，用于本地 VAD、唤醒词检测与声纹验证；关闭助手、插件或卸载后才会释放。它不是只在说话时临时打开麦克风。
+      </p>
       <p class="subtle">
         常驻麦克风，自定义唤醒词与本地声纹验证。只有已登记声纹的人能使用指令；验证失败的音频、文本和比对结果不会保留，只允许记录不含音频、文本、声纹数据或相似度分数的通用错误/告警。
       </p>
@@ -74,6 +77,12 @@
       <label class="field">
         <span><input id="assistant-memory" type="checkbox"> 允许助手对话进入长期记忆</span>
       </label>
+      <label class="field">
+        <span><input id="assistant-tools" type="checkbox"> 允许语音助手调用其他 AstrBot 工具</span>
+      </label>
+      <p class="hint">
+        默认关闭。开启后，通过声纹验证的语音指令可以调用 AstrBot 当前已启用的插件 / MCP 工具（不含本插件的 QQ 拨号与挂断工具）。工具可能读取数据或执行操作，请只开启可信工具。
+      </p>
       <div class="save-status">
         <button id="assistant-save" class="primary" type="button">保存语音助手设置</button>
         <button id="assistant-enroll" type="button">授权并录入声纹</button>
@@ -167,6 +176,7 @@
       <h2 id="assistant-consent-title">授权采集声纹</h2>
       <p>为验证语音指令是否来自授权用户，需要采集并保存您的声纹特征。</p>
       <ul class="assistant-consent-list">
+        <li>启用后语音助手会在后台常驻占用所选麦克风并持续监听；关闭助手、插件或卸载后才会释放。</li>
         <li>声纹信息只保存在本机，不会上传，也不会写入日志或 QQ 会话。</li>
         <li>原始录音只用于提取声纹，提取完成后立即自动丢弃，不保存、不回放。</li>
         <li>您可以随时删除声纹；删除后语音助手不会响应，直到重新授权录入。</li>

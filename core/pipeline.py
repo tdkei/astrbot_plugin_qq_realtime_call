@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from astrbot.api import logger
+import json
 import threading
 import time
 import uuid
@@ -134,6 +135,7 @@ class CallPipeline:
         speak: TSpeaker,
         prompt_manager: Any | None = None,
         llm_tools: Any | None = None,
+        tool_driver: Any | None = None,
         request_hangup: Callable[[], None] | None = None,
         emotion_registry: EmotionRegistry | None = None,
         tts_overlay: Any | None = None,
@@ -152,6 +154,7 @@ class CallPipeline:
         self._speak = speak
         self.prompt_manager = prompt_manager
         self.llm_tools = llm_tools
+        self.tool_driver = tool_driver
         self.request_hangup = request_hangup
         self.emotion_registry = emotion_registry or EmotionRegistry()
         self.tts_overlay = tts_overlay
@@ -284,11 +287,16 @@ class CallPipeline:
                     system_prompt = self.settings.system_prompt
                     messages = self.history.messages_for_llm()
             tool_calls: list[dict[str, Any]] = []
+            first_round_start = len(assistant_parts)
             iter_kwargs: dict[str, Any] = {
                 "request_max_retries": 1,
                 "tool_calls": tool_calls,
             }
-            if self.llm_tools is not None:
+            if self.tool_driver is not None:
+                iter_kwargs["func_tool"] = getattr(
+                    self.tool_driver, "toolset", None
+                )
+            elif self.llm_tools is not None:
                 iter_kwargs["func_tool"] = self.llm_tools
             async for chunk in iter_llm_text(
                 self.providers.llm,
@@ -302,7 +310,16 @@ class CallPipeline:
                     continue
                 assistant_parts.append(chunk)
                 await self._consume_stream_chunk(chunk, stop_event)
-            if tool_calls:
+            if tool_calls and self.tool_driver is not None:
+                await self._run_assistant_tool_rounds(
+                    messages=messages,
+                    system_prompt=system_prompt,
+                    assistant_parts=assistant_parts,
+                    stop_event=stop_event,
+                    initial_calls=tool_calls,
+                    first_round_start=first_round_start,
+                )
+            elif tool_calls:
                 for call in tool_calls:
                     name = str(call.get("name") or "")
                     if name != HANGUP_TOOL_NAME:
@@ -397,6 +414,179 @@ class CallPipeline:
             self._current_spoken_parts = []
             if hangup_requested:
                 self._finish_model_hangup()
+
+    async def _run_assistant_tool_rounds(
+        self,
+        *,
+        messages: list[dict[str, Any]],
+        system_prompt: str,
+        assistant_parts: list[str],
+        stop_event: threading.Event,
+        initial_calls: list[dict[str, Any]],
+        first_round_start: int,
+    ) -> None:
+        """Execute opt-in general tools and let the model summarize their results."""
+
+        driver = self.tool_driver
+        if driver is None:
+            return
+        try:
+            max_rounds = int(getattr(driver, "max_rounds", 4))
+        except (TypeError, ValueError):
+            max_rounds = 4
+        max_rounds = min(8, max(1, max_rounds))
+        pending = list(initial_calls)
+        round_start = first_round_start
+        rounds_used = 0
+
+        while pending and rounds_used < max_rounds:
+            if stop_event.is_set():
+                return
+            # Close any sentence produced alongside the tool call before the
+            # tool starts running.
+            await self._consume_stream_chunk("", stop_event, flush=True)
+            if stop_event.is_set():
+                return
+            content = self._clean_assistant_text(
+                assistant_parts[round_start:]
+            ).strip()
+            payloads: list[dict[str, Any]] = []
+            prepared: list[tuple[str, str, Any]] = []
+            used_ids: set[str] = set()
+            for index, call in enumerate(pending):
+                name = str(call.get("name") or "").strip()
+                args = call.get("args")
+                if isinstance(args, str):
+                    argument_text = args
+                elif isinstance(args, dict):
+                    try:
+                        argument_text = json.dumps(args, ensure_ascii=False)
+                    except (TypeError, ValueError):
+                        argument_text = "{}"
+                else:
+                    argument_text = "{}"
+                call_id = str(call.get("id") or "").strip()
+                if not call_id or call_id in used_ids:
+                    call_id = f"assistant-tool-{uuid.uuid4().hex[:12]}-{index}"
+                used_ids.add(call_id)
+                payloads.append(
+                    {
+                        "id": call_id,
+                        "type": "function",
+                        "function": {
+                            "name": name,
+                            "arguments": argument_text,
+                        },
+                    }
+                )
+                prepared.append((call_id, name, args))
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": content,
+                    "tool_calls": payloads,
+                }
+            )
+            for call_id, name, args in prepared:
+                if stop_event.is_set():
+                    return
+                result = await self._execute_assistant_tool(name, args)
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call_id,
+                        "name": name,
+                        "content": result,
+                    }
+                )
+            rounds_used += 1
+            if stop_event.is_set():
+                return
+            round_start = len(assistant_parts)
+            next_calls: list[dict[str, Any]] = []
+            async for chunk in iter_llm_text(
+                self.providers.llm,
+                messages,
+                system_prompt,
+                request_max_retries=1,
+                func_tool=getattr(driver, "toolset", None),
+                tool_calls=next_calls,
+            ):
+                if stop_event.is_set():
+                    break
+                if not chunk:
+                    continue
+                assistant_parts.append(chunk)
+                await self._consume_stream_chunk(chunk, stop_event)
+            pending = next_calls
+
+        if not pending or stop_event.is_set():
+            return
+        # Do not let a model loop forever on a broken tool.  A tool-free final
+        # pass lets it explain what has been done and what is still unfinished.
+        logger.warning(
+            "[voice-call] 语音助手工具调用达到上限（%d 轮），停止继续调用并生成收尾回答",
+            max_rounds,
+        )
+        await self._consume_stream_chunk("", stop_event, flush=True)
+        if stop_event.is_set():
+            return
+        messages.append(
+            {
+                "role": "user",
+                "content": (
+                    "（系统提示：本轮工具调用次数已达上限。请不要再调用工具，"
+                    "根据已有工具结果用一到三句口语直接回复用户；"
+                    "如果还没有完成，就如实说明未完成。）"
+                ),
+            }
+        )
+        try:
+            async for chunk in iter_llm_text(
+                self.providers.llm,
+                messages,
+                system_prompt,
+                request_max_retries=1,
+            ):
+                if stop_event.is_set():
+                    break
+                if not chunk:
+                    continue
+                assistant_parts.append(chunk)
+                await self._consume_stream_chunk(chunk, stop_event)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning(
+                "[voice-call] 工具调用达到上限后的收尾回答失败（%s）",
+                type(exc).__name__,
+            )
+
+    async def _execute_assistant_tool(self, name: str, args: Any) -> str:
+        driver = self.tool_driver
+        if driver is None:
+            return "error: 工具调用未开启。"
+        has_tool = getattr(driver, "has_tool", None)
+        if callable(has_tool) and not has_tool(name):
+            logger.warning(
+                "[voice-call] 语音助手调用了未提供的工具：%s", name or "(未知)"
+            )
+            return f"error: 工具 {name or '(未知)'} 没有向语音助手提供。"
+        logger.info("[voice-call] 语音助手调用工具：%s", name or "(未知)")
+        try:
+            execute = getattr(driver, "execute", None)
+            if not callable(execute):
+                return "error: 当前没有可用的工具执行器。"
+            result = await execute(name, args)
+            text = str(result).strip()
+            return text or "（工具已完成，但没有返回文本）"
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning(
+                "[voice-call] 语音助手工具执行失败（%s）", type(exc).__name__
+            )
+            return f"error: 工具 {name or '(未知)'} 执行失败（{type(exc).__name__}）。"
 
     async def _generate_hangup_farewell(
         self,

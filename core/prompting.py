@@ -10,6 +10,7 @@ from typing import Any, Iterable
 from .call_context import OwnerEventSnapshot
 from .config_utils import as_bool, cfg_get
 from .defaults import (
+    ASSISTANT_CONSTRAINTS_PROMPT,
     CALL_CONSTRAINTS_PROMPT,
     DEFAULT_PERSONA_MODE,
     DEFAULT_SYSTEM_PROMPT,
@@ -227,6 +228,7 @@ def finalize_call_system_prompt(
     emotion_names: Iterable[str] = (),
     hangup_tool_available: bool = False,
     peer: PeerIdentity | None = None,
+    assistant_mode: bool = False,
 ) -> str:
     """Append emotion/tool instructions and finally the higher-priority voice rules."""
 
@@ -256,5 +258,9 @@ def finalize_call_system_prompt(
             "所以调用工具时不要同时输出告别话；也不要在文字里假装已经挂断。"
         )
     if persona_mode == PERSONA_MODE_ASTRBOT:
-        parts.append(CALL_CONSTRAINTS_PROMPT)
+        parts.append(
+            ASSISTANT_CONSTRAINTS_PROMPT
+            if assistant_mode
+            else CALL_CONSTRAINTS_PROMPT
+        )
     return "\n\n".join(part for part in parts if part)

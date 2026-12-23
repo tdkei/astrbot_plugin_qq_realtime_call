@@ -52,6 +52,7 @@ class VoiceCallSession:
         astrbot_context: Any | None = None,
         owner_snapshot: OwnerEventSnapshot | None = None,
         llm_tools: Any | None = None,
+        assistant_tool_driver: Any | None = None,
         hangup_callback: Callable[[], Awaitable[str]] | None = None,
         weight_manager: Any | None = None,
         instance_id: str = "",
@@ -80,6 +81,7 @@ class VoiceCallSession:
             self._listening_gate.set()
         self.weight_manager = weight_manager
         self._llm_tools = llm_tools
+        self._assistant_tool_driver = assistant_tool_driver
         self._hangup_callback = hangup_callback
         self._hangup_requested = False
         self.started_at = 0.0
@@ -226,6 +228,7 @@ class VoiceCallSession:
             speak=self._speak_file,
             prompt_manager=self.prompt_manager,
             llm_tools=llm_tools,
+            tool_driver=assistant_tool_driver,
             request_hangup=self._schedule_model_hangup,
             emotion_registry=self.emotion_registry,
             tts_overlay=self.tts_overlay,
@@ -268,7 +271,12 @@ class VoiceCallSession:
             snapshot=self.owner_snapshot,
             emotion_names=self.tts_overlay.prompt_names,
             memory_injector=memory_injector,
-            peer=self.peer,
+            peer=None if self.reason == "assistant" else self.peer,
+            assistant_mode=self.reason == "assistant",
+            assistant_tools_enabled=(
+                self.reason == "assistant"
+                and self._assistant_tool_driver is not None
+            ),
         )
 
     @property

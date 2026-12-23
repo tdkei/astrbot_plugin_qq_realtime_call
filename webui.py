@@ -304,6 +304,9 @@ class CallPageApi:
                 "memory_enabled": as_bool(
                     payload.get("memory_enabled"), False
                 ),
+                "enable_tools": as_bool(
+                    payload.get("enable_tools"), False
+                ),
                 "input_device": str(
                     payload.get("input_device", "") or ""
                 ).strip(),

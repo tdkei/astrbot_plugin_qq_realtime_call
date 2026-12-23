@@ -10,7 +10,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core.call_context import OwnerEventSnapshot  # noqa: E402
 from core.call_prompt import CallPromptManager  # noqa: E402
-from core.defaults import CALL_CONSTRAINTS_PROMPT  # noqa: E402
+from core.defaults import (  # noqa: E402
+    ASSISTANT_CONSTRAINTS_PROMPT,
+    ASSISTANT_TOOLS_SYSTEM_PROMPT,
+    CALL_CONSTRAINTS_PROMPT,
+)
 from core.memory_hooks import is_memory_plugin_metadata  # noqa: E402
 
 
@@ -171,6 +175,42 @@ class CallPromptManagerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(prepared.used_persona)
         self.assertTrue(prepared.system_prompt.startswith("旧系统提示词"))
         self.assertTrue(prepared.system_prompt.endswith(CALL_CONSTRAINTS_PROMPT))
+
+    async def test_assistant_mode_uses_assistant_constraints_and_tool_guidance(
+        self,
+    ) -> None:
+        manager = CallPromptManager(
+            context=SimpleNamespace(persona_manager=self.persona_manager),
+            config={
+                "owner_qq": "10001",
+                "conversation": {
+                    "system_prompt": "旧系统提示词",
+                    "persona_mode": "astrbot_persona",
+                    "include_memory": False,
+                },
+            },
+            snapshot=self.snapshot,
+            emotion_names=(),
+            assistant_mode=True,
+            assistant_tools_enabled=True,
+        )
+        prepared = await manager.prepare_turn(
+            history_before=[], current_text="帮我查天气"
+        )
+        self.assertIn("【工具调用】", prepared.system_prompt)
+        self.assertIn(ASSISTANT_TOOLS_SYSTEM_PROMPT, prepared.system_prompt)
+        self.assertIn(ASSISTANT_CONSTRAINTS_PROMPT, prepared.system_prompt)
+        self.assertNotIn(CALL_CONSTRAINTS_PROMPT, prepared.system_prompt)
+        self.assertNotIn("【当前通话对象】", prepared.system_prompt)
+        self.assertNotIn("end_qq_voice_call", prepared.system_prompt)
+
+        manager.assistant_tools_enabled = False
+        manager._initialized = True
+        without_tools = await manager.prepare_turn(
+            history_before=[], current_text="帮我查天气"
+        )
+        self.assertNotIn("【工具调用】", without_tools.system_prompt)
+        self.assertIn(ASSISTANT_CONSTRAINTS_PROMPT, without_tools.system_prompt)
 
     def test_memory_plugin_metadata_filter(self) -> None:
         self.assertTrue(

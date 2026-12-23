@@ -64,6 +64,7 @@ function renderAssistantStatus(data, resetForm = false) {
   if (resetForm || !assistantState.formInitialized) {
     $("assistant-enabled").checked = enabled;
     $("assistant-memory").checked = Boolean(data.memory_enabled);
+    $("assistant-tools").checked = Boolean(data.tools_enabled);
     $("assistant-wake-word").value = String(data.wake_word || "");
     $("assistant-input-device").value = String(data.input_device || "");
     $("assistant-output-device").value = String(data.output_device || "");
@@ -86,6 +87,25 @@ function renderAssistantStatus(data, resetForm = false) {
   if (enabled && !enrolled) lines.push("请先授权并录入声纹。");
   if (data.memory_enabled && !data.memory_available) {
     lines.push("长期记忆写入需要主人私聊会话上下文，暂时不可用。");
+  }
+  if (data.tools_enabled) {
+    if (data.tools_active) {
+      const names = Array.isArray(data.tool_names)
+        ? data.tool_names.map((name) => String(name))
+        : [];
+      const shown = names.slice(0, 12).join("、");
+      lines.push(
+        `工具调用：已开启（${Number(data.tool_count) || names.length} 个工具）` +
+          (shown ? "：" + shown + (names.length > 12 ? "…" : "") : "")
+      );
+    } else {
+      lines.push(
+        "工具调用：" +
+          (data.tool_error || "已开启，但没有可用的 AstrBot 工具。")
+      );
+    }
+  } else {
+    lines.push("工具调用：关闭");
   }
   if (data.last_error) lines.push("错误：" + data.last_error);
   $("assistant-status").textContent = lines.join(" ");
@@ -132,6 +152,7 @@ async function saveAssistantSettings() {
       enabled: $("assistant-enabled").checked,
       wake_word: wakeWord,
       memory_enabled: $("assistant-memory").checked,
+      enable_tools: $("assistant-tools").checked,
       input_device: $("assistant-input-device").value.trim(),
       output_device: $("assistant-output-device").value.trim(),
     });

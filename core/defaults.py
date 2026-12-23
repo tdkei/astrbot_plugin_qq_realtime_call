@@ -22,6 +22,18 @@ CALL_CONSTRAINTS_PROMPT = (
     "5. 回答要先直接回应对方的问题。"
 )
 
+ASSISTANT_CONSTRAINTS_PROMPT = CALL_CONSTRAINTS_PROMPT.replace(
+    "通话专用约束", "语音助手专用约束"
+)
+
+ASSISTANT_TOOLS_SYSTEM_PROMPT = (
+    "【工具调用】\n"
+    "你可以调用系统提供的工具来帮助用户完成任务。只在确有需要时调用，"
+    "工具参数必须符合工具定义；调用工具期间不要编造结果。"
+    "拿到工具结果后，用一到三句自然口语把结果告诉用户。"
+    "不要朗读工具名称、参数或原始 JSON，也不要说你无法调用工具。"
+)
+
 HANGUP_FAREWELL_SYSTEM_PROMPT = (
     "【挂断前最后一次回答】\n"
     "对方已经要求结束通话。现在不要再调用任何工具，"

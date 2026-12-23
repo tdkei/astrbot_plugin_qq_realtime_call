@@ -327,6 +327,16 @@ tbody tr:last-child td { border-bottom: none; }
   align-items: end;
   margin-bottom: 10px;
 }
+.assistant-mic-note {
+  margin: 10px 0 8px;
+  padding: 9px 12px;
+  border: 1px solid #f0d18a;
+  border-left: 4px solid #c27c0e;
+  border-radius: 8px;
+  background: var(--warn-soft);
+  color: #6b3d05;
+  font-size: 12px;
+}
 .assistant-consent-list { padding-left: 20px; margin: 10px 0; }
 .assistant-consent-list li { margin: 6px 0; }
 .assistant-consent-actions {

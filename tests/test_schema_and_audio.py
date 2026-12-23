@@ -73,6 +73,16 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual(conversation["persona_mode"]["default"], "astrbot_persona")
         self.assertTrue(conversation["include_memory"]["default"])
 
+    def test_voice_assistant_schema_declares_background_mic_and_opt_in_tools(
+        self,
+    ) -> None:
+        assistant = self.schema["assistant"]
+        items = assistant["items"]
+        self.assertFalse(items["enabled"]["default"])
+        self.assertFalse(items["enable_tools"]["default"])
+        self.assertIn("后台常驻", assistant["hint"])
+        self.assertIn("后台常驻", items["enabled"]["hint"])
+
     def test_emotion_refs_schema_fields(self) -> None:
         tts = self.schema["tts"]["items"]
         emotion_refs = tts["emotion_refs"]
