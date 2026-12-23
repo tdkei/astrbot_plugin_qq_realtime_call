@@ -684,6 +684,41 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(llm.calls, [])
             self.assertEqual(history.messages, [])
 
+    async def test_full_agent_driver_handles_turn_without_custom_llm(self) -> None:
+        class AgentDriver:
+            def __init__(self) -> None:
+                self.calls: list[str] = []
+
+            async def generate(self, transcript: str) -> str:
+                self.calls.append(transcript)
+                return "已经通过 AstrBot Agent 查好了。"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            driver = AgentDriver()
+            outcomes: list[dict] = []
+            pipeline, _stt, llm, _tts, _spoken, history = (
+                make_custom_pipeline(
+                    tmp,
+                    agent_driver=driver,
+                    on_turn_finished=outcomes.append,
+                )
+            )
+            await pipeline.handle_utterance(make_utterance())
+            self.assertEqual(driver.calls, ["你好"])
+            self.assertEqual(llm.calls, [])
+            self.assertEqual(
+                history.messages,
+                [
+                    {"role": "user", "content": "你好"},
+                    {
+                        "role": "assistant",
+                        "content": "已经通过 AstrBot Agent 查好了。",
+                    },
+                ],
+            )
+            self.assertTrue(outcomes[0]["agent_managed"])
+            self.assertTrue(outcomes[0]["completed"])
+
     async def test_opt_in_tool_driver_runs_tool_loop_then_summarizes(self) -> None:
         class SequenceToolLLM:
             def __init__(self) -> None:

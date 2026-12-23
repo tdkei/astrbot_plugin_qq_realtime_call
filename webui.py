@@ -6,6 +6,7 @@ import asyncio
 import base64
 import copy
 from astrbot.api import logger
+import math
 import tempfile
 import time
 import uuid
@@ -21,9 +22,16 @@ from .core.audio_edit import (
     ffmpeg_status,
     install_ffmpeg_package,
 )
-from .core.audio_file_picker import pick_audio_file
+from .core.audio_file_picker import pick_audio_file, pick_audio_files
+from .core.app_windows import list_visible_application_windows
 from .core.config_utils import as_bool, cfg_get
 from .core.emotion import EmotionRegistry, strip_emotion_tags
+from .core.microphone_usage import (
+    MICROPHONE_USE_MODES,
+    microphone_use_mode_from_config,
+    normalize_microphone_app_list,
+    validate_microphone_app_list,
+)
 from .core.profile_edit import (
     migrate_legacy_emotion_refs,
     scan_import_candidates,
@@ -32,8 +40,17 @@ from .core.profile_edit import (
 from .core.providers import ProviderResolutionError, resolve_provider_bundle
 from .core.tts_overlay import EmotionTTSService, is_gsv_provider
 from .core.tts_profiles import TTSProfileRegistry, effective_emotion_registry
-from .core.voice_assistant import validate_wake_word
-from .core.voiceprint import VoiceprintError
+from .core.voice_assistant import (
+    AssistantConsentError,
+    AssistantSettings,
+    parse_wake_word_routes,
+    validate_wake_word_routes,
+)
+from .core.voiceprint import (
+    VOICEPRINT_MAX_FILES,
+    VoiceprintError,
+    voiceprint_file_preview_wav,
+)
 
 try:  # AstrBot plugins expose this proxy only inside a request handler.
     from astrbot.api.web import error_response, json_response, request
@@ -99,6 +116,8 @@ class CallPageApi:
         self._reference_edit_lock = asyncio.Lock()
         self._file_dialog_future: asyncio.Future[str] | None = None
         self._file_dialog_id = ""
+        self._voiceprint_file_dialog_future: asyncio.Future[list[str]] | None = None
+        self._voiceprint_file_dialog_id = ""
 
     # ------------------------------------------------------------------ plumbing
     def register(self) -> bool:
@@ -197,10 +216,64 @@ class CallPageApi:
                 "语音助手：删除本地声纹",
             ),
             (
+                "page/assistant/voiceprint/mic/record",
+                self.page_assistant_voiceprint_mic_record,
+                ["POST"],
+                "语音助手：录入一段麦克风声纹样本",
+            ),
+            (
+                "page/assistant/voiceprint/mic/finish",
+                self.page_assistant_voiceprint_mic_finish,
+                ["POST"],
+                "语音助手：确认不再录入并提取多段声纹",
+            ),
+            (
+                "page/assistant/voiceprint/mic/cancel",
+                self.page_assistant_voiceprint_mic_cancel,
+                ["POST"],
+                "语音助手：取消并丢弃未完成的多段麦克风录入",
+            ),
+            (
+                "page/assistant/voiceprint/files/pick",
+                self.page_assistant_voiceprint_files_pick,
+                ["POST"],
+                "语音助手：打开声纹音频多选文件窗口",
+            ),
+            (
+                "page/assistant/voiceprint/files/pick_status",
+                self.page_assistant_voiceprint_files_pick_status,
+                ["POST"],
+                "语音助手：读取声纹音频文件选择结果",
+            ),
+            (
+                "page/assistant/voiceprint/files/preview",
+                self.page_assistant_voiceprint_files_preview,
+                ["POST"],
+                "语音助手：试听声纹候选音频（内存转码，不保存）",
+            ),
+            (
+                "page/assistant/voiceprint/files/enroll",
+                self.page_assistant_voiceprint_files_enroll,
+                ["POST"],
+                "语音助手：从多条音频文件提取并保存声纹",
+            ),
+            (
+                "page/assistant/verify_after_wake/consent",
+                self.page_assistant_verify_after_wake_consent,
+                ["POST"],
+                "语音助手：生成关闭唤醒后声纹复核的风险警示",
+            ),
+            (
                 "page/assistant/report",
                 self.page_assistant_report,
                 ["GET"],
                 "语音助手：导出不含音频和声纹数据的错误报告",
+            ),
+            (
+                "page/assistant/microphone_windows",
+                self.page_assistant_microphone_windows,
+                ["GET"],
+                "语音助手：列出当前可见窗口供选择麦克风占用规则应用",
             ),
         )
         for suffix, handler, methods, description in routes:
@@ -293,20 +366,128 @@ class CallPageApi:
         assert payload is not None
         current = cfg_get(self.config, "assistant", {})
         assistant_cfg = dict(current) if isinstance(current, dict) else {}
-        wake_word = str(payload.get("wake_word", "") or "").strip()
-        problem = validate_wake_word(wake_word)
-        if problem:
-            return error_response(problem, status_code=400)
+        enabled = as_bool(payload.get("enabled"), False)
+        if "voiceprint_threshold" in payload:
+            try:
+                voiceprint_threshold = float(
+                    payload.get("voiceprint_threshold")
+                )
+            except (TypeError, ValueError):
+                return error_response(
+                    "声纹相似度阈值必须在 0 到 1 之间。",
+                    status_code=400,
+                )
+            if (
+                not math.isfinite(voiceprint_threshold)
+                or voiceprint_threshold < 0.0
+                or voiceprint_threshold > 1.0
+            ):
+                return error_response(
+                    "声纹相似度阈值必须在 0 到 1 之间。",
+                    status_code=400,
+                )
+            assistant_cfg["voiceprint_threshold"] = voiceprint_threshold
+        # The old single default wake word is intentionally removed.  Remove
+        # a stale value on the first save so config and UI agree on one source
+        # of truth: wake_word_instances.
+        assistant_cfg.pop("wake_word", None)
+        current_routes = parse_wake_word_routes(
+            assistant_cfg.get("wake_word_instances") or []
+        )
+        if "wake_word_instances" in payload:
+            raw_routes = payload.get("wake_word_instances")
+            if raw_routes is None:
+                raw_routes = []
+            if not isinstance(raw_routes, list):
+                return error_response(
+                    "wake_word_instances 必须是列表", status_code=400
+                )
+            routes = parse_wake_word_routes(raw_routes)
+            assistant_cfg["wake_word_instances"] = [
+                {
+                    "wake_word": route.wake_word,
+                    "instance": route.instance,
+                }
+                for route in routes
+            ]
+        else:
+            routes = current_routes
+        route_problem = validate_wake_word_routes(
+            routes, require_any=enabled
+        )
+        if route_problem:
+            return error_response(route_problem, status_code=400)
+        current_verify_after_wake = as_bool(
+            cfg_get(self.config, "assistant.verify_after_wake", True), True
+        )
+        verify_after_wake = as_bool(
+            payload.get("verify_after_wake", current_verify_after_wake),
+            current_verify_after_wake,
+        )
+        if current_verify_after_wake and not verify_after_wake:
+            assistant, assistant_error = self._assistant_or_error()
+            if assistant_error is not None:
+                return assistant_error
+            try:
+                assistant.consume_verify_after_wake_disable_consent(
+                    str(payload.get("verify_after_wake_disable_token") or "")
+                )
+            except AssistantConsentError as exc:
+                return error_response(str(exc), status_code=400)
+        for field, label in (
+            ("microphone_use_whitelist", "麦克风占用白名单"),
+            ("microphone_use_blacklist", "麦克风占用黑名单"),
+        ):
+            if field not in payload:
+                continue
+            raw_apps = payload.get(field)
+            if raw_apps is None:
+                raw_apps = []
+            problem = validate_microphone_app_list(raw_apps)
+            if problem:
+                return error_response(
+                    f"{label}：{problem}", status_code=400
+                )
+            assistant_cfg[field] = list(
+                normalize_microphone_app_list(raw_apps)
+            )
+        if "microphone_use_mode" in payload:
+            mode = str(payload.get("microphone_use_mode") or "").strip()
+            if mode not in MICROPHONE_USE_MODES:
+                return error_response(
+                    "未知的麦克风占用模式，请重新选择", status_code=400
+                )
+        elif "allow_other_microphone_use" in payload:
+            # Compatibility for clients using the old boolean setting.
+            mode = microphone_use_mode_from_config(
+                "",
+                legacy_allow=as_bool(
+                    payload.get("allow_other_microphone_use"), False
+                ),
+                whitelist=assistant_cfg.get(
+                    "microphone_use_whitelist", []
+                ),
+                blacklist=assistant_cfg.get(
+                    "microphone_use_blacklist", []
+                ),
+            )
+        else:
+            mode = AssistantSettings.from_config(
+                self.config
+            ).microphone_use_mode
         assistant_cfg.update(
             {
-                "enabled": as_bool(payload.get("enabled"), False),
-                "wake_word": wake_word,
+                "enabled": enabled,
                 "memory_enabled": as_bool(
                     payload.get("memory_enabled"), False
                 ),
+                "verify_after_wake": verify_after_wake,
                 "enable_tools": as_bool(
                     payload.get("enable_tools"), False
                 ),
+                "microphone_use_mode": mode,
+                "allow_other_microphone_use": mode
+                in {"allow_all", "blacklist"},
                 "input_device": str(
                     payload.get("input_device", "") or ""
                 ).strip(),
@@ -368,6 +549,21 @@ class CallPageApi:
             logger.exception("[voice-assistant] 创建声纹授权失败：%s", exc)
             return self._public_error(exc)
 
+    async def page_assistant_verify_after_wake_consent(self):
+        denied = self._forbidden()
+        if denied is not None:
+            return denied
+        assistant, error = self._assistant_or_error()
+        if error is not None:
+            return error
+        try:
+            return json_response(
+                assistant.issue_verify_after_wake_disable_consent()
+            )
+        except Exception as exc:
+            logger.exception("[voice-assistant] 创建关闭复核风险警示失败：%s", exc)
+            return self._public_error(exc)
+
     async def page_assistant_voiceprint_enroll(self):
         denied = self._forbidden()
         if denied is not None:
@@ -390,6 +586,82 @@ class CallPageApi:
             logger.exception("[voice-assistant] 声纹录入失败：%s", exc)
             return self._public_error(exc)
 
+    async def page_assistant_voiceprint_mic_record(self):
+        denied = self._forbidden()
+        if denied is not None:
+            return denied
+        assistant, error = self._assistant_or_error()
+        if error is not None:
+            return error
+        payload, error = await self._json_body()
+        if error is not None:
+            return error
+        assert payload is not None
+        token = str(payload.get("token") or "").strip()
+        if not token:
+            return error_response(
+                "缺少声纹授权令牌，请重新打开授权提示框", status_code=400
+            )
+        try:
+            return json_response(
+                await assistant.record_voiceprint_mic_sample(token)
+            )
+        except VoiceprintError as exc:
+            return error_response(str(exc), status_code=400)
+        except Exception as exc:
+            logger.exception("[voice-assistant] 多段麦克风录入失败：%s", exc)
+            return self._public_error(exc)
+
+    async def page_assistant_voiceprint_mic_finish(self):
+        denied = self._forbidden()
+        if denied is not None:
+            return denied
+        assistant, error = self._assistant_or_error()
+        if error is not None:
+            return error
+        payload, error = await self._json_body()
+        if error is not None:
+            return error
+        assert payload is not None
+        token = str(payload.get("token") or "").strip()
+        if not token:
+            return error_response(
+                "缺少声纹授权令牌，请重新打开授权提示框", status_code=400
+            )
+        try:
+            return json_response(
+                await assistant.finish_voiceprint_mic_enrollment(token)
+            )
+        except VoiceprintError as exc:
+            return error_response(str(exc), status_code=400)
+        except Exception as exc:
+            logger.exception("[voice-assistant] 多段麦克风声纹提取失败：%s", exc)
+            return self._public_error(exc)
+
+    async def page_assistant_voiceprint_mic_cancel(self):
+        denied = self._forbidden()
+        if denied is not None:
+            return denied
+        assistant, error = self._assistant_or_error()
+        if error is not None:
+            return error
+        payload, error = await self._json_body()
+        if error is not None:
+            return error
+        assert payload is not None
+        token = str(payload.get("token") or "").strip()
+        if not token:
+            return error_response("缺少声纹录入会话令牌", status_code=400)
+        try:
+            return json_response(
+                await assistant.cancel_voiceprint_mic_enrollment(token)
+            )
+        except VoiceprintError as exc:
+            return error_response(str(exc), status_code=400)
+        except Exception as exc:
+            logger.exception("[voice-assistant] 取消多段麦克风录入失败：%s", exc)
+            return self._public_error(exc)
+
     async def page_assistant_voiceprint_delete(self):
         denied = self._forbidden()
         if denied is not None:
@@ -405,6 +677,184 @@ class CallPageApi:
             logger.exception("[voice-assistant] 删除声纹失败：%s", exc)
             return self._public_error(exc)
 
+    async def page_assistant_voiceprint_files_pick(self):
+        denied = self._forbidden()
+        if denied is not None:
+            return denied
+        payload, error = await self._json_body()
+        if error is not None:
+            return error
+        assert payload is not None
+        if (
+            self._file_dialog_future is not None
+            and not self._file_dialog_future.done()
+        ) or (
+            self._voiceprint_file_dialog_future is not None
+            and not self._voiceprint_file_dialog_future.done()
+        ):
+            return error_response(
+                "已有一个 Windows 文件选择窗口打开，请先完成或取消它。",
+                status_code=409,
+            )
+        self._voiceprint_file_dialog_id = uuid.uuid4().hex
+        loop = asyncio.get_running_loop()
+        self._voiceprint_file_dialog_future = loop.run_in_executor(
+            None,
+            pick_audio_files,
+            str(payload.get("initial_path") or ""),
+        )
+        return json_response(
+            {"request_id": self._voiceprint_file_dialog_id, "done": False}
+        )
+
+    async def page_assistant_voiceprint_files_pick_status(self):
+        denied = self._forbidden()
+        if denied is not None:
+            return denied
+        payload, error = await self._json_body()
+        if error is not None:
+            return error
+        assert payload is not None
+        request_id = str(payload.get("request_id") or "")
+        future = self._voiceprint_file_dialog_future
+        if future is None or request_id != self._voiceprint_file_dialog_id:
+            return error_response(
+                "文件选择请求已失效，请重新选择音频文件", status_code=410
+            )
+        if not future.done():
+            return json_response({"request_id": request_id, "done": False})
+        try:
+            paths = list(await future)
+        except Exception as exc:
+            self._voiceprint_file_dialog_future = None
+            self._voiceprint_file_dialog_id = ""
+            logger.exception(
+                "[voice-assistant] 声纹音频文件选择窗口失败：%s", exc
+            )
+            return json_response(
+                {
+                    "request_id": request_id,
+                    "done": True,
+                    "cancelled": False,
+                    "error": f"{type(exc).__name__}: {exc}",
+                }
+            )
+        self._voiceprint_file_dialog_future = None
+        self._voiceprint_file_dialog_id = ""
+        if not paths:
+            return json_response(
+                {"request_id": request_id, "done": True, "cancelled": True}
+            )
+        if len(paths) > VOICEPRINT_MAX_FILES:
+            return json_response(
+                {
+                    "request_id": request_id,
+                    "done": True,
+                    "cancelled": False,
+                    "error": f"一次最多选择 {VOICEPRINT_MAX_FILES} 条音频文件",
+                }
+            )
+        files: list[dict[str, Any]] = []
+        for path_text in paths:
+            path = Path(str(path_text))
+            exists = await asyncio.to_thread(path.is_file)
+            if not exists:
+                files.append(
+                    {
+                        "path": str(path),
+                        "name": path.name,
+                        "error": "文件不存在或已无法访问",
+                    }
+                )
+                continue
+            duration_info = await asyncio.to_thread(audio_duration_info, path)
+            try:
+                size_bytes = await asyncio.to_thread(lambda: path.stat().st_size)
+            except OSError:
+                size_bytes = 0
+            files.append(
+                {
+                    "path": str(path),
+                    "name": path.name,
+                    "size_bytes": int(size_bytes),
+                    "duration_seconds": duration_info.get("duration_seconds"),
+                    "duration_error": duration_info.get("duration_error"),
+                }
+            )
+        return json_response(
+            {
+                "request_id": request_id,
+                "done": True,
+                "cancelled": False,
+                "files": files,
+            }
+        )
+
+    async def page_assistant_voiceprint_files_preview(self):
+        denied = self._forbidden()
+        if denied is not None:
+            return denied
+        payload, error = await self._json_body()
+        if error is not None:
+            return error
+        assert payload is not None
+        path_text = str(payload.get("path") or "").strip()
+        if not path_text:
+            return error_response("缺少要试听的音频文件路径", status_code=400)
+        source = Path(path_text)
+        try:
+            data, duration = await asyncio.to_thread(
+                voiceprint_file_preview_wav, source
+            )
+        except VoiceprintError as exc:
+            return error_response(str(exc), status_code=400)
+        except Exception as exc:
+            logger.warning(
+                "[voice-assistant] 音频试听失败（%s）", type(exc).__name__
+            )
+            return error_response("音频试听失败，请查看 AstrBot 日志", status_code=400)
+        return json_response(
+            {
+                "path": str(source),
+                "name": source.name,
+                "bytes": len(data),
+                "mime": "audio/wav",
+                "duration_seconds": round(duration, 3),
+                "audio_base64": base64.b64encode(data).decode("ascii"),
+            }
+        )
+
+    async def page_assistant_voiceprint_files_enroll(self):
+        denied = self._forbidden()
+        if denied is not None:
+            return denied
+        assistant, error = self._assistant_or_error()
+        if error is not None:
+            return error
+        payload, error = await self._json_body()
+        if error is not None:
+            return error
+        assert payload is not None
+        token = str(payload.get("token") or "").strip()
+        if not token:
+            return error_response(
+                "缺少声纹授权令牌，请重新打开授权提示框", status_code=400
+            )
+        files = payload.get("files")
+        if not isinstance(files, list):
+            return error_response("请先选择至少 1 条音频文件", status_code=400)
+        try:
+            return json_response(
+                await assistant.enroll_voiceprint_from_files(
+                    token, [str(item or "") for item in files]
+                )
+            )
+        except VoiceprintError as exc:
+            return error_response(str(exc), status_code=400)
+        except Exception as exc:
+            logger.exception("[voice-assistant] 音频文件声纹录入失败：%s", exc)
+            return self._public_error(exc)
+
     async def page_assistant_report(self):
         denied = self._forbidden()
         if denied is not None:
@@ -417,6 +867,25 @@ class CallPageApi:
         except Exception as exc:
             logger.exception("[voice-assistant] 生成错误报告失败：%s", exc)
             return self._public_error(exc)
+
+    async def page_assistant_microphone_windows(self):
+        denied = self._forbidden()
+        if denied is not None:
+            return denied
+        try:
+            windows = await asyncio.to_thread(
+                list_visible_application_windows
+            )
+        except Exception as exc:
+            logger.warning(
+                "[voice-assistant] 枚举可见窗口失败（%s）",
+                type(exc).__name__,
+            )
+            return error_response(
+                "无法读取当前窗口列表，请查看 AstrBot 日志",
+                status_code=500,
+            )
+        return json_response({"windows": windows})
 
     # ----------------------------------------------------------------- bootstrap
     def _raw_profiles(self) -> list[dict[str, Any]]:
@@ -723,7 +1192,13 @@ class CallPageApi:
         if error is not None:
             return error
         assert payload is not None
-        if self._file_dialog_future is not None and not self._file_dialog_future.done():
+        if (
+            self._file_dialog_future is not None
+            and not self._file_dialog_future.done()
+        ) or (
+            self._voiceprint_file_dialog_future is not None
+            and not self._voiceprint_file_dialog_future.done()
+        ):
             return error_response(
                 "已有一个 Windows 文件选择窗口打开，请先完成或取消它。",
                 status_code=409,

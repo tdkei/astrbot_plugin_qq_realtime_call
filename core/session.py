@@ -53,6 +53,7 @@ class VoiceCallSession:
         owner_snapshot: OwnerEventSnapshot | None = None,
         llm_tools: Any | None = None,
         assistant_tool_driver: Any | None = None,
+        assistant_agent_runner: Any | None = None,
         hangup_callback: Callable[[], Awaitable[str]] | None = None,
         weight_manager: Any | None = None,
         instance_id: str = "",
@@ -82,6 +83,7 @@ class VoiceCallSession:
         self.weight_manager = weight_manager
         self._llm_tools = llm_tools
         self._assistant_tool_driver = assistant_tool_driver
+        self._assistant_agent_runner = assistant_agent_runner
         self._hangup_callback = hangup_callback
         self._hangup_requested = False
         self.started_at = 0.0
@@ -89,6 +91,7 @@ class VoiceCallSession:
         self.last_error = ""
         self.utterance_count = 0
         self._running = False
+        self._capture_paused = False
         self._closed_event = asyncio.Event()
         self._stop_lock = asyncio.Lock()
         self._worker_task: asyncio.Task | None = None
@@ -103,6 +106,16 @@ class VoiceCallSession:
             max_messages=self.pipeline_settings.max_history_messages,
             max_chars=self.pipeline_settings.max_history_chars,
         )
+        self._assistant_instance_key = str(
+            self.instance_id
+            or (
+                self.owner_snapshot.self_id
+                if self.owner_snapshot is not None
+                else ""
+            )
+            or "assistant"
+        )
+        self._assistant_histories = {self._assistant_instance_key: self.history}
         self.barge_in = as_bool(cfg_get(config, "audio.barge_in", True), True)
         self.max_pending = as_int(
             cfg_get(config, "audio.max_pending_utterances", 3),
@@ -229,6 +242,7 @@ class VoiceCallSession:
             prompt_manager=self.prompt_manager,
             llm_tools=llm_tools,
             tool_driver=assistant_tool_driver,
+            agent_driver=assistant_agent_runner,
             request_hangup=self._schedule_model_hangup,
             emotion_registry=self.emotion_registry,
             tts_overlay=self.tts_overlay,
@@ -279,6 +293,59 @@ class VoiceCallSession:
             ),
         )
 
+    async def select_assistant_instance(
+        self,
+        *,
+        snapshot: OwnerEventSnapshot | None,
+        instance_id: str = "",
+        agent_runner: Any | None = None,
+        tool_driver: Any | None = None,
+    ) -> None:
+        """Switch persona, history, drivers and TTS to the selected bot."""
+
+        if self.reason != "assistant":
+            return
+        key = str(
+            instance_id
+            or (snapshot.self_id if snapshot is not None else "")
+            or "assistant"
+        )
+        if key != self._assistant_instance_key:
+            self._assistant_histories[self._assistant_instance_key] = (
+                self.history
+            )
+            history = self._assistant_histories.get(key)
+            if history is None:
+                history = TurnHistory(
+                    max_messages=self.pipeline_settings.max_history_messages,
+                    max_chars=self.pipeline_settings.max_history_chars,
+                )
+            self.history = history
+            self.pipeline.history = history
+            self._assistant_instance_key = key
+        self.owner_snapshot = snapshot
+        self.instance_id = key
+        self._assistant_agent_runner = agent_runner
+        self.pipeline.agent_driver = agent_runner
+        self._assistant_tool_driver = tool_driver
+        self.pipeline.tool_driver = tool_driver
+        if self.astrbot_context is not None:
+            prompt_manager = self._build_prompt_manager()
+            if prompt_manager is not None:
+                try:
+                    await prompt_manager.initialize()
+                except Exception as exc:
+                    logger.warning(
+                        "[voice-call] 切换机器人实例的提示词初始化失败：%s",
+                        exc,
+                    )
+            self.prompt_manager = prompt_manager
+            self.pipeline.prompt_manager = prompt_manager
+        else:
+            self.prompt_manager = None
+            self.pipeline.prompt_manager = None
+        await self._apply_tts_profile()
+
     @property
     def running(self) -> bool:
         return self._running
@@ -301,6 +368,34 @@ class VoiceCallSession:
             "[voice-call] 已确认接听，开始聆听通话音频（%s）",
             reason or "answered",
         )
+        return True
+
+    @property
+    def capture_paused(self) -> bool:
+        return self._capture_paused
+
+    async def pause_capture(self) -> bool:
+        """Close the capture device without ending the conversation session."""
+
+        if not self._running or self.closed:
+            return False
+        if self._capture_paused:
+            return True
+        await asyncio.to_thread(self.capture.pause)
+        self._vad.reset()
+        self._capture_paused = True
+        return True
+
+    async def resume_capture(self) -> bool:
+        """Reopen the capture device after ``pause_capture``."""
+
+        if not self._running or self.closed:
+            return False
+        if not self._capture_paused:
+            return True
+        self._vad.reset()
+        await asyncio.to_thread(self.capture.start)
+        self._capture_paused = False
         return True
 
     async def wait_closed(self) -> None:
@@ -439,6 +534,7 @@ class VoiceCallSession:
             if self._closed_event.is_set():
                 return
             self._running = False
+            self._capture_paused = False
             if self._active_stop_event is not None:
                 self._active_stop_event.set()
             logger.info("[voice-call] 停止会话：%s", reason or "requested")
@@ -681,6 +777,7 @@ class VoiceCallSession:
                 break
         return {
             "running": self._running,
+            "capture_paused": self._capture_paused,
             "closed": self.closed,
             "reason": self.reason,
             "call_hwnd": self.call_hwnd,

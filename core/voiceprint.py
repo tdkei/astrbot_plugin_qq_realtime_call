@@ -6,11 +6,13 @@ memory and is discarded as soon as the embedding has been extracted.
 
 from __future__ import annotations
 
+import io
 import json
 import math
 import os
 import threading
 import time
+import wave
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +28,22 @@ VOICEPRINT_MODEL_FILENAME = (
 VOICEPRINT_MODEL_ID = "3dspeaker_campplus_sv_zh-cn_16k_common"
 VOICEPRINT_SAMPLE_RATE = 16000
 VOICEPRINT_ENROLL_SECONDS = 5.0
+VOICEPRINT_MIC_BATCH_MAX_CLIPS = 8
 VOICEPRINT_CONSENT_WAIT_SECONDS = 10.0
+VOICEPRINT_MAX_FILES = 8
+VOICEPRINT_FILE_MAX_BYTES = 50 * 1024 * 1024
+VOICEPRINT_FILE_MAX_SECONDS = 60.0
+VOICEPRINT_FILE_TOTAL_MAX_SECONDS = 120.0
+VOICEPRINT_FILE_MIN_VOICED_MS = 500
+VOICEPRINT_FILE_EXTENSIONS = {
+    ".wav",
+    ".mp3",
+    ".flac",
+    ".ogg",
+    ".m4a",
+    ".aac",
+    ".wma",
+}
 
 
 class VoiceprintError(RuntimeError):
@@ -67,6 +84,19 @@ def cosine_similarity(left: Any, right: Any) -> float:
     if not math.isfinite(scale) or scale <= 0.0:
         return 0.0
     return float(np.dot(a, b) / scale)
+
+
+def combine_voiceprint_embeddings(embeddings: list[Any]) -> np.ndarray:
+    """Average normalized sample embeddings into one local voiceprint."""
+
+    normalized = [normalize_embedding(value) for value in embeddings if value is not None]
+    if not normalized:
+        raise VoiceprintError("没有可用于声纹录入的音频样本")
+    size = normalized[0].size
+    if any(item.size != size for item in normalized):
+        raise VoiceprintError("声纹样本的特征维度不一致")
+    combined = np.mean(np.stack(normalized, axis=0), axis=0)
+    return normalize_embedding(combined)
 
 
 class VoiceprintStore:
@@ -267,3 +297,71 @@ def voiced_milliseconds(
         if detector(pcm[start : start + frame_samples]):
             frames += 1
     return frames * frame_ms
+
+
+def load_voiceprint_file_samples(
+    path: str | Path,
+) -> tuple[np.ndarray, float]:
+    """Decode one selected audio file in memory for voiceprint extraction.
+
+    The source file is only opened for reading and no audio copy is kept.
+    The FFmpeg fallback may use an ephemeral temp directory, which it removes
+    before returning; decoded PCM is otherwise held in memory only.
+    """
+
+    from .audio_io import load_audio_file, resample_audio
+
+    source = Path(str(path or "").strip()).expanduser()
+    if not source.is_file():
+        raise VoiceprintError("所选音频文件不存在")
+    if source.suffix.lower() not in VOICEPRINT_FILE_EXTENSIONS:
+        raise VoiceprintError(
+            f"音频文件「{source.name}」格式不受支持；"
+            "支持 WAV、MP3、FLAC、OGG、M4A、AAC、WMA。"
+        )
+    try:
+        size = source.stat().st_size
+    except OSError as exc:
+        raise VoiceprintError(
+            f"无法读取音频文件「{source.name}」：{exc}"
+        ) from exc
+    if size <= 0:
+        raise VoiceprintError(f"音频文件「{source.name}」为空")
+    if size > VOICEPRINT_FILE_MAX_BYTES:
+        raise VoiceprintError(
+            f"音频文件「{source.name}」超过 "
+            f"{VOICEPRINT_FILE_MAX_BYTES // (1024 * 1024)} MB 限制"
+        )
+    try:
+        samples, sample_rate = load_audio_file(source)
+    except Exception as exc:
+        raise VoiceprintError(
+            f"无法解码音频文件「{source.name}」：{exc}"
+        ) from exc
+    duration = float(samples.size) / float(sample_rate) if sample_rate else 0.0
+    if duration > VOICEPRINT_FILE_MAX_SECONDS:
+        raise VoiceprintError(
+            f"音频文件「{source.name}」{duration:.1f} 秒，超过单条 "
+            f"{VOICEPRINT_FILE_MAX_SECONDS:g} 秒限制"
+        )
+    pcm = to_int16_mono(
+        resample_audio(samples, int(sample_rate), VOICEPRINT_SAMPLE_RATE)
+    )
+    if pcm.size == 0:
+        raise VoiceprintError(f"音频文件「{source.name}」没有可用音频")
+    return pcm, duration
+
+
+def voiceprint_file_preview_wav(
+    path: str | Path,
+) -> tuple[bytes, float]:
+    """Return a decoded WAV preview in memory; the source file is untouched."""
+
+    pcm, duration = load_voiceprint_file_samples(path)
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as output:
+        output.setnchannels(1)
+        output.setsampwidth(2)
+        output.setframerate(VOICEPRINT_SAMPLE_RATE)
+        output.writeframes(pcm.tobytes())
+    return buffer.getvalue(), duration

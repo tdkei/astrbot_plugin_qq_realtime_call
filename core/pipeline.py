@@ -136,6 +136,7 @@ class CallPipeline:
         prompt_manager: Any | None = None,
         llm_tools: Any | None = None,
         tool_driver: Any | None = None,
+        agent_driver: Any | None = None,
         request_hangup: Callable[[], None] | None = None,
         emotion_registry: EmotionRegistry | None = None,
         tts_overlay: Any | None = None,
@@ -155,6 +156,7 @@ class CallPipeline:
         self.prompt_manager = prompt_manager
         self.llm_tools = llm_tools
         self.tool_driver = tool_driver
+        self.agent_driver = agent_driver
         self.request_hangup = request_hangup
         self.emotion_registry = emotion_registry or EmotionRegistry()
         self.tts_overlay = tts_overlay
@@ -248,6 +250,29 @@ class CallPipeline:
             )
             self.history.add_user(transcript)
             if stop_event.is_set():
+                return
+            if self.agent_driver is not None:
+                await self._run_astrbot_agent_turn(
+                    transcript=transcript,
+                    stop_event=stop_event,
+                    assistant_parts=assistant_parts,
+                )
+                if not stop_event.is_set():
+                    await self._consume_stream_chunk("", stop_event, flush=True)
+                if self.settings.log_transcripts and assistant_parts:
+                    peer_prefix = (
+                        f"[{self.peer_label}] " if self.peer_label else ""
+                    )
+                    logger.info(
+                        "[voice-call] 助手%s: %s",
+                        peer_prefix,
+                        self._clean_assistant_text(assistant_parts)[:300],
+                    )
+                completed_normally = not stop_event.is_set()
+                logger.debug(
+                    "[voice-call] turn latency %.2fs",
+                    time.monotonic() - started_at,
+                )
                 return
             system_prompt = self.settings.system_prompt
             messages = self.history.messages_for_llm()
@@ -409,11 +434,32 @@ class CallPipeline:
                 "error": bool(error_occurred),
                 "memory_context": turn_memory_context,
                 "memory_event": turn_memory_event,
+                "agent_managed": self.agent_driver is not None,
             }
             self._emit_turn_finished(outcome)
             self._current_spoken_parts = []
             if hangup_requested:
                 self._finish_model_hangup()
+
+    async def _run_astrbot_agent_turn(
+        self,
+        *,
+        transcript: str,
+        stop_event: threading.Event,
+        assistant_parts: list[str],
+    ) -> None:
+        """Let the configured AstrBot Agent handle this verified utterance."""
+
+        if self.agent_driver is None or stop_event.is_set():
+            return
+        text = await self.agent_driver.generate(transcript)
+        if stop_event.is_set():
+            return
+        text = str(text or "").strip()
+        if not text:
+            return
+        assistant_parts.append(text)
+        await self._consume_stream_chunk(text, stop_event)
 
     async def _run_assistant_tool_rounds(
         self,

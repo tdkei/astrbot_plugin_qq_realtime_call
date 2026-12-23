@@ -72,3 +72,39 @@ def pick_audio_file(initial_path: Any = "") -> str:
             root.destroy()
         except Exception:
             logger.debug("[voice-call] 关闭文件选择窗口时出错", exc_info=True)
+
+
+def pick_audio_files(initial_path: Any = "") -> list[str]:
+    """Open the native multi-select audio dialog for voiceprint enrollment."""
+
+    if sys.platform != "win32":
+        raise RuntimeError("Windows 文件选择窗口仅在 Windows 上可用")
+    import tkinter as tk
+    from tkinter import filedialog
+
+    initial_dir, initial_file = dialog_initial_values(initial_path)
+    root = tk.Tk()
+    try:
+        root.withdraw()
+        try:
+            root.wm_attributes("-topmost", True)
+        except Exception:
+            pass
+        options: dict[str, Any] = {
+            "parent": root,
+            "title": "选择用于声纹提取的音频文件（可多选）",
+            "filetypes": AUDIO_FILE_TYPES,
+        }
+        if initial_dir:
+            options["initialdir"] = initial_dir
+        if initial_file:
+            options["initialfile"] = initial_file
+        selected = filedialog.askopenfilenames(**options)
+        if isinstance(selected, str):
+            return [selected] if selected else []
+        return [str(item) for item in (selected or ()) if str(item)]
+    finally:
+        try:
+            root.destroy()
+        except Exception:
+            logger.debug("[voice-call] 关闭文件选择窗口时出错", exc_info=True)

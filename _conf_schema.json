@@ -284,16 +284,35 @@
         "hint": "启用后插件启动时就在后台常驻使用所选麦克风等待唤醒词，会持续占用该麦克风。须先录入本地声纹；声纹模型需另放在本地数据目录。",
         "default": false
       },
-      "wake_word": {
-        "type": "string",
-        "description": "自定义唤醒词",
-        "hint": "长度必须为 2～10 个字，推荐使用 3 个字以上。2 个字容易误触发，且声纹样本更短、验证更不稳。唤醒词本身也要通过声纹验证才会进入已唤醒状态。",
-        "default": "你好助手"
+      "wake_word_instances": {
+        "type": "template_list",
+        "description": "唤醒词到机器人实例的映射（唯一唤醒词配置）",
+        "hint": "没有默认唤醒词；每个唤醒词都必须映射到一个机器人实例。启用助手时至少需要一项，最多 32 项。唤醒词必须为 2～10 个字且互不重复；2 个字会提醒容易误触发。机器人实例填实例 key 或 self_id（通常是状态区的 QQ 号）。推荐在控制台“桌面语音助手”区域可视化编辑。",
+        "templates": {
+          "wake_instance": {
+            "name": "唤醒词 → 机器人实例",
+            "items": {
+              "wake_word": {
+                "type": "string",
+                "description": "唤醒词",
+                "hint": "2～10 个字，推荐 3 个字以上；不能与其他唤醒词重复。",
+                "default": ""
+              },
+              "instance": {
+                "type": "string",
+                "description": "机器人实例（key / self_id）",
+                "hint": "填写通话控制台“机器人实例”里的 key 或 self_id；每个唤醒词只对应一个实例。",
+                "default": ""
+              }
+            }
+          }
+        },
+        "default": []
       },
       "follow_up_seconds": {
         "type": "int",
         "description": "后续对话窗口（秒）",
-        "hint": "回答后在此时间内可以继续说下一句，不用重新说唤醒词；每一句仍要重新通过声纹验证。超时回到待机。",
+        "hint": "回答后在此时间内可以继续说下一句，不用重新说唤醒词。默认每句仍要重新通过声纹验证（见 verify_after_wake）；超时回到待机。",
         "default": 15
       },
       "input_device": {
@@ -311,20 +330,62 @@
       "memory_enabled": {
         "type": "bool",
         "description": "允许助手对话进入长期记忆",
-        "hint": "默认关闭。开启后，只有通过声纹验证并成功完成的助手对白，才会按现有记忆插件流程写入长期记忆。",
+        "hint": "默认关闭。开启后，只有成功唤醒（唤醒词通过声纹验证）并成功完成的助手对白，才会按现有记忆插件流程写入长期记忆。",
         "default": false
+      },
+      "verify_after_wake": {
+        "type": "bool",
+        "description": "唤醒后继续校验声纹（推荐保持开启）",
+        "hint": "默认开启：回答后的追问窗口里，每句话都会重新验证声纹。关闭后，唤醒词本身仍须通过声纹验证，但已唤醒窗口内的后续指令不再复核说话人；关闭时必须先阅读风险警示，等待 5 秒后才能确认。",
+        "default": true
       },
       "enable_tools": {
         "type": "bool",
-        "description": "允许语音助手调用 AstrBot 工具",
-        "hint": "默认关闭。开启后，通过本机声纹验证的语音指令可以调用 AstrBot 当前已启用的插件 / MCP 工具（本插件的 QQ 拨号与挂断工具除外）。工具可能读取数据或执行操作；请只开启可信工具并知道这些工具的作用。",
+        "description": "允许语音助手使用完整 AstrBot Agent 能力",
+        "hint": "默认关闭。开启后，通过本机声纹验证的语音指令会交给本机主人会话的 AstrBot Agent 处理，按 AstrBot 配置使用人格、历史、工具、skills、知识库、搜索、computer use 与 Agent hooks；本轮对话也会写入该 AstrBot 会话。这些能力可能读取数据或执行操作，请确认了解已启用的插件与工具。旧版 AstrBot 没有 AgentService 时降级为仅插件 / MCP 工具。",
+        "default": false
+      },
+      "microphone_use_mode": {
+        "type": "string",
+        "description": "其他应用占用麦克风时的唤醒规则",
+        "hint": "四选一。默认「其它应用占用时不允许唤醒」。选择「部分应用占用时不允许唤醒」时只有黑名单生效，命中黑名单的应用占用麦克风时忽略本轮；选择「部分应用占用时允许唤醒」时只有白名单生效，任一占用应用命中白名单时允许唤醒，否则忽略本轮。没有其他应用占用时不受影响。若其他应用以独占模式占用麦克风，仍可能无法采集。旧版 allow_other_microphone_use 配置会自动迁移。",
+        "options": [
+          "allow_all",
+          "block_all",
+          "blacklist",
+          "whitelist"
+        ],
+        "labels": [
+          "其它应用占用时允许唤醒",
+          "其它应用占用时不允许唤醒",
+          "部分应用占用时不允许唤醒",
+          "部分应用占用时允许唤醒"
+        ],
+        "default": "block_all"
+      },
+      "microphone_use_whitelist": {
+        "type": "list",
+        "description": "麦克风占用白名单（部分应用占用时允许唤醒）",
+        "hint": "仅在 microphone_use_mode=whitelist（部分应用占用时允许唤醒）时生效；控制台仅在选中该选项时显示本输入框。默认空。填写允许占用麦克风时仍唤醒的应用名，每项一个，例如 QQ.exe、chrome.exe；不区分大小写，可省略 .exe，可粘贴路径（只取文件名）。多个应用同时占用时，任一占用应用命中白名单即允许唤醒；都不命中则忽略本轮。若应用以独占模式占用麦克风，仍可能无法采集。",
+        "default": []
+      },
+      "microphone_use_blacklist": {
+        "type": "list",
+        "description": "麦克风占用黑名单（部分应用占用时不允许唤醒）",
+        "hint": "仅在 microphone_use_mode=blacklist（部分应用占用时不允许唤醒）时生效；控制台仅在选中该选项时显示本输入框。默认空。填写禁止唤醒和追问处理的应用名，每项一个，例如 QQ.exe、chrome.exe；不区分大小写，可省略 .exe，可粘贴路径（只取文件名）。多个应用同时占用时，任一占用应用命中黑名单即忽略本轮；都不命中则允许。",
+        "default": []
+      },
+      "allow_other_microphone_use": {
+        "type": "bool",
+        "description": "（旧版兼容）其他应用使用麦克风时仍允许唤醒",
+        "hint": "旧版兼容字段，仅在尚未设置 microphone_use_mode 时用于自动迁移；请优先在控制台的四选一模式中设置。保存控制台设置时会同步该字段以便降级兼容。",
         "default": false
       },
       "voiceprint_threshold": {
         "type": "float",
         "description": "声纹相似度阈值",
-        "hint": "0～1，默认 0.55；越高越严格，误识别人更少，但本人也更容易被拒绝。",
-        "default": 0.55
+        "hint": "0～1，默认 0.45；越高越严格，误识别人更少，但本人也更容易被拒绝。如果本人经常被拒，可适当降低或用清晰语音重新录入声纹。",
+        "default": 0.45
       },
       "voiceprint_model_path": {
         "type": "string",

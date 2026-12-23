@@ -337,6 +337,61 @@ tbody tr:last-child td { border-bottom: none; }
   color: #6b3d05;
   font-size: 12px;
 }
+.assistant-route-block {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 8px 0;
+}
+.assistant-route-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.assistant-wake-route {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) minmax(180px, 1.5fr) auto;
+  gap: 8px;
+  align-items: end;
+  margin-top: 8px;
+}
+.assistant-wake-route .hint { grid-column: 1 / -1; }
+.assistant-wake-route-empty { margin: 6px 0; }
+.assistant-file-list { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.assistant-window-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 46vh;
+  margin: 8px 0;
+  overflow: auto;
+}
+.assistant-window-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.assistant-window-choice input { margin-top: 3px; }
+.assistant-window-title { display: block; overflow-wrap: anywhere; }
+.assistant-window-app { display: block; color: var(--muted); font-size: 12px; }
+.assistant-file-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.assistant-file-name { flex: 1; min-width: 150px; overflow-wrap: anywhere; }
+.assistant-file-meta { color: var(--muted); font-size: 12px; }
+.assistant-file-error { color: var(--danger, #b42318); font-size: 12px; }
+#assistant-voiceprint-preview-audio { width: 100%; max-width: 100%; margin-top: 4px; }
 .assistant-consent-list { padding-left: 20px; margin: 10px 0; }
 .assistant-consent-list li { margin: 6px 0; }
 .assistant-consent-actions {
@@ -348,6 +403,7 @@ tbody tr:last-child td { border-bottom: none; }
 button:disabled { opacity: 0.55; cursor: not-allowed; }
 @media (max-width: 900px) {
   .assistant-grid { grid-template-columns: 1fr; }
+  .assistant-wake-route { grid-template-columns: 1fr; }
 }
 .picker-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px; margin-top: 10px; }
 .picker-item { text-align: left; overflow-wrap: anywhere; }

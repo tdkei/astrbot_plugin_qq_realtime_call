@@ -54,13 +54,9 @@
         <strong>后台常驻麦克风：</strong>启用后，语音助手会一直在后台占用所选麦克风并监听，用于本地 VAD、唤醒词检测与声纹验证；关闭助手、插件或卸载后才会释放。它不是只在说话时临时打开麦克风。
       </p>
       <p class="subtle">
-        常驻麦克风，自定义唤醒词与本地声纹验证。只有已登记声纹的人能使用指令；验证失败的音频、文本和比对结果不会保留，只允许记录不含音频、文本、声纹数据或相似度分数的通用错误/告警。
+        常驻麦克风，自定义唤醒词与本地声纹验证。唤醒词始终验证声纹；默认追问窗口中的每句话也验证，可经风险警示并等待 5 秒确认后关闭。验证失败的音频、文本和比对结果不会保留，只允许记录不含音频、文本、声纹数据或相似度分数的通用错误/告警。
       </p>
       <div class="assistant-grid">
-        <label class="field">
-          <span>唤醒词（2～10 个字，推荐 3 个字以上）</span>
-          <input id="assistant-wake-word" type="text" maxlength="10" autocomplete="off">
-        </label>
         <label class="field">
           <span>麦克风设备（留空为系统默认）</span>
           <input id="assistant-input-device" type="text" autocomplete="off">
@@ -70,7 +66,17 @@
           <input id="assistant-output-device" type="text" autocomplete="off">
         </label>
       </div>
-      <p id="assistant-wake-hint" class="hint"></p>
+      <div class="assistant-route-block">
+        <div class="assistant-route-head">
+          <strong>唤醒词与机器人实例（每个唤醒词都必须映射）</strong>
+          <button id="assistant-route-add" type="button">添加唤醒词</button>
+        </div>
+        <p class="hint">
+          此处是全部唤醒词：没有单独或默认的唤醒词。每一行都填写一个 2～10 字的唤醒词并选择一个机器人实例；启用助手时至少需要一行。唤醒后的人格、会话历史、TTS 与完整 Agent 能力会切换到所选实例。所有唤醒词必须互不重复。
+        </p>
+        <p id="assistant-wake-hint" class="hint"></p>
+        <div id="assistant-wake-routes"></div>
+      </div>
       <label class="field">
         <span><input id="assistant-enabled" type="checkbox"> 启用桌面语音助手</span>
       </label>
@@ -78,19 +84,95 @@
         <span><input id="assistant-memory" type="checkbox"> 允许助手对话进入长期记忆</span>
       </label>
       <label class="field">
-        <span><input id="assistant-tools" type="checkbox"> 允许语音助手调用其他 AstrBot 工具</span>
+        <span><input id="assistant-verify-after-wake" type="checkbox"> 唤醒后继续校验声纹（推荐）</span>
       </label>
       <p class="hint">
-        默认关闭。开启后，通过声纹验证的语音指令可以调用 AstrBot 当前已启用的插件 / MCP 工具（不含本插件的 QQ 拨号与挂断工具）。工具可能读取数据或执行操作，请只开启可信工具。
+        默认开启。关闭后，唤醒词本身仍须通过声纹验证，但已唤醒窗口内的后续指令不再复核说话人；关闭前必须阅读风险警示并等待 5 秒确认。
+      </p>
+      <label class="field">
+        <span>其他应用占用麦克风时</span>
+        <select id="assistant-microphone-use-mode">
+          <option value="allow_all">其它应用占用时允许唤醒</option>
+          <option value="block_all">其它应用占用时不允许唤醒</option>
+          <option value="blacklist">部分应用占用时不允许唤醒</option>
+          <option value="whitelist">部分应用占用时允许唤醒</option>
+        </select>
+      </label>
+      <p class="hint">
+        四选一，默认「其它应用占用时不允许唤醒」。选择「部分应用占用时不允许唤醒」时只显示并应用黑名单；选择「部分应用占用时允许唤醒」时只显示并应用白名单。没有其他应用占用时不受影响。当前规则不允许采集时会关闭麦克风采集，不再拾音或本地转写，直到规则重新允许才恢复；若其他应用以独占模式占用麦克风，恢复后仍可能无法采集。
+      </p>
+      <div id="assistant-microphone-use-blacklist-wrap" class="hidden">
+        <label class="field">
+          <span>黑名单（这些应用占用时不允许唤醒）</span>
+          <textarea id="assistant-microphone-use-blacklist" rows="3" spellcheck="false" placeholder="每行一个应用名，例如 QQ.exe、chrome.exe"></textarea>
+        </label>
+        <div class="save-status">
+          <button id="assistant-window-pick-blacklist" type="button">从当前窗口选择黑名单应用</button>
+        </div>
+        <p class="hint">每行填一个占用麦克风的应用名或进程名，不区分大小写，可省略 .exe；当前检测到的占用应用名显示在状态区。任一占用应用命中黑名单时会关闭麦克风采集（不拾音，也不转写）；都不命中则允许。留空即没有应用会被黑名单拦截。</p>
+      </div>
+      <div id="assistant-microphone-use-whitelist-wrap" class="hidden">
+        <label class="field">
+          <span>白名单（这些应用占用时允许唤醒）</span>
+          <textarea id="assistant-microphone-use-whitelist" rows="3" spellcheck="false" placeholder="每行一个应用名，例如 QQ.exe、chrome.exe"></textarea>
+        </label>
+        <div class="save-status">
+          <button id="assistant-window-pick-whitelist" type="button">从当前窗口选择白名单应用</button>
+        </div>
+        <p class="hint">每行填一个占用麦克风的应用名或进程名，不区分大小写，可省略 .exe；当前检测到的占用应用名显示在状态区。任一占用应用命中白名单时允许采集、唤醒和处理对话；都不命中则关闭麦克风采集（不拾音，也不转写）。留空即所有其他应用占用时都不允许唤醒。</p>
+      </div>
+      <label class="field">
+        <span>声纹相似度阈值（0～1，默认 0.45）</span>
+        <input id="assistant-voiceprint-threshold" type="number" min="0" max="1" step="0.01" inputmode="decimal">
+      </label>
+      <p class="hint">
+        越高越严格，误识别人更少，但本人也更容易被拒绝。本人经常被拒时，可适当降低该值，或用清晰语音重新录入声纹。
+      </p>
+      <label class="field">
+        <span><input id="assistant-tools" type="checkbox"> 允许语音助手使用完整 AstrBot 能力</span>
+      </label>
+      <p class="hint">
+        默认关闭。开启后，通过声纹验证的语音指令会交给 AstrBot 当前主人会话的 Agent 处理，按 AstrBot 配置沿用人格、历史、插件 / MCP 工具、skills、知识库、搜索和 computer use 等能力及 Agent hooks；本轮对话也会写入该 AstrBot 会话。能力可能读取数据或执行操作，请确认你了解已启用的插件和工具。
       </p>
       <div class="save-status">
         <button id="assistant-save" class="primary" type="button">保存语音助手设置</button>
         <button id="assistant-enroll" type="button">授权并录入声纹</button>
+        <button id="assistant-retry-enroll" class="hidden" type="button">重新录入</button>
         <button id="assistant-delete" type="button">删除本地声纹</button>
         <button id="assistant-report" type="button">导出错误报告</button>
       </div>
       <div id="assistant-status" class="subtle"></div>
       <div id="assistant-message" class="save-status subtle" role="status"></div>
+      <p id="assistant-retry-hint" class="hint hidden"></p>
+      <div id="assistant-mic-batch-block" class="assistant-route-block hidden">
+        <div class="assistant-route-head">
+          <strong>麦克风多段录入</strong>
+          <span id="assistant-mic-batch-count" class="subtle"></span>
+        </div>
+        <p id="assistant-mic-batch-status" class="hint"></p>
+        <div class="save-status">
+          <button id="assistant-mic-batch-continue" type="button">继续录入</button>
+          <button id="assistant-mic-batch-finish" class="primary" type="button">不再录入，提取声纹</button>
+          <button id="assistant-mic-batch-cancel" type="button">取消本次录入</button>
+        </div>
+      </div>
+      <div class="assistant-route-block" id="assistant-voiceprint-file-block">
+        <div class="assistant-route-head">
+          <strong>用音频文件提取声纹（可多条）</strong>
+          <span id="assistant-voiceprint-files-count" class="subtle"></span>
+        </div>
+        <p class="hint">
+          支持 WAV、MP3、FLAC、OGG、M4A、AAC、WMA。最多 8 条，每条不超过 60 秒，总时长不超过 120 秒，每条需有至少 0.5 秒清晰语音。只读取所选文件，不修改、不复制、不删除原文件，也不保存音频副本；多条音频的特征会合并成一个声纹保存在本机。选择后可先试听，提取前仍需完成 10 秒授权确认。
+        </p>
+        <div class="save-status">
+          <button id="assistant-voiceprint-files-pick" type="button">选择音频文件</button>
+          <button id="assistant-voiceprint-files-clear" type="button">清空列表</button>
+          <button id="assistant-voiceprint-files-enroll" class="primary" type="button" disabled>用所选音频提取声纹</button>
+        </div>
+        <div id="assistant-voiceprint-files" class="assistant-file-list"></div>
+        <audio id="assistant-voiceprint-preview-audio" controls preload="none"></audio>
+        <p id="assistant-voiceprint-file-status" class="subtle" role="status"></p>
+      </div>
       <p class="subtle">
         声纹特征只保存在插件本机数据目录，不上传。原始录音只用于提取声纹，完成后立即丢弃。助手只允许使用本地 STT；若全局仍选择了云端 STT，通话页上方会显示风险提示，但语音助手不会启动。
       </p>
@@ -178,15 +260,49 @@
       <ul class="assistant-consent-list">
         <li>启用后语音助手会在后台常驻占用所选麦克风并持续监听；关闭助手、插件或卸载后才会释放。</li>
         <li>声纹信息只保存在本机，不会上传，也不会写入日志或 QQ 会话。</li>
-        <li>原始录音只用于提取声纹，提取完成后立即自动丢弃，不保存、不回放。</li>
+        <li>麦克风录音和所选的音频文件只用于提取声纹。麦克风原始录音在提取后立即丢弃；文件方式只读取原文件，不复制、不修改、不删除原文件，也不保存音频内容或副本。</li>
+        <li>确认后每段录制约 5 秒，最多 8 段。样本暂存在内存中，只有在您点击「不再录入，提取声纹」后才会合并提取并保存；点击「取消本次录入」会立即丢弃暂存录音。</li>
         <li>您可以随时删除声纹；删除后语音助手不会响应，直到重新授权录入。</li>
         <li>未授权人员的语音不得被用于建立声纹档案；验证失败产生的临时音频、文本、声纹特征和比对结果不会被保留，只允许记录不含这些数据的通用错误/告警日志。</li>
-        <li>授权前不会开始录音。</li>
+        <li>授权前不会开始录音，也不会读取音频文件。</li>
       </ul>
       <p id="assistant-consent-countdown" class="subtle">请阅读以上说明。</p>
       <div class="assistant-consent-actions">
         <button id="assistant-consent-cancel" type="button">取消</button>
         <button id="assistant-consent-confirm" class="primary" type="button" disabled>阅读并授权（10 秒后可确认）</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="assistant-window-picker-backdrop" class="backdrop hidden">
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="assistant-window-picker-title">
+      <h2 id="assistant-window-picker-title">从窗口选择应用</h2>
+      <p id="assistant-window-picker-description" class="subtle"></p>
+      <div id="assistant-window-picker-list" class="assistant-window-list"></div>
+      <p id="assistant-window-picker-status" class="subtle" role="status"></p>
+      <div class="assistant-consent-actions">
+        <button id="assistant-window-picker-refresh" type="button">刷新窗口</button>
+        <button id="assistant-window-picker-cancel" type="button">关闭</button>
+        <button id="assistant-window-picker-add" class="primary" type="button" disabled>添加到名单</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="assistant-verify-disable-backdrop" class="backdrop hidden">
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="assistant-verify-disable-title">
+      <h2 id="assistant-verify-disable-title">确认关闭唤醒后的声纹复核？</h2>
+      <p><strong>唤醒词本身仍必须通过声纹验证。</strong>关闭后，一旦成功唤醒，接下来的后续指令将不再重新验证说话人。</p>
+      <ul class="assistant-consent-list">
+        <li>已唤醒的追问窗口内（默认 15 秒），任何靠近麦克风的人都可以追加指令。</li>
+        <li>对方可以通过连续下达指令反复延长窗口，使未授权控制持续存在。</li>
+        <li>如果已开启其他工具，对方可能借此读取数据、发送消息或执行其他有副作用的操作。</li>
+        <li>电视、扬声器、旁人或其他环境声音也可能被当作指令，导致误操作或隐私泄露。</li>
+        <li>默认开启可以降低上述风险；建议只在安静、独处且可信任的环境中关闭。</li>
+      </ul>
+      <p id="assistant-verify-disable-countdown" class="subtle">请阅读以上风险。</p>
+      <div class="assistant-consent-actions">
+        <button id="assistant-verify-disable-cancel" type="button">取消，保持开启</button>
+        <button id="assistant-verify-disable-confirm" class="primary" type="button" disabled>请阅读并等待（5 秒后才可确认）</button>
       </div>
     </div>
   </div>

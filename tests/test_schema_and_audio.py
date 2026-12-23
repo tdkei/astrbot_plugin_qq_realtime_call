@@ -37,6 +37,7 @@ class SchemaTests(unittest.TestCase):
         for field in ("name", "desc", "version", "author"):
             self.assertTrue(str(self.metadata.get(field) or "").strip(), field)
         self.assertEqual(self.metadata["name"], "astrbot_plugin_qq_realtime_call")
+        self.assertEqual(self.metadata["version"], "v2.0.1")
         self.assertIn("aiocqhttp", self.metadata.get("support_platforms", []))
 
     def test_provider_defaults_and_audio_routes_present(self) -> None:
@@ -80,6 +81,42 @@ class SchemaTests(unittest.TestCase):
         items = assistant["items"]
         self.assertFalse(items["enabled"]["default"])
         self.assertFalse(items["enable_tools"]["default"])
+        self.assertFalse(items["allow_other_microphone_use"]["default"])
+        self.assertIn(
+            "旧版兼容", items["allow_other_microphone_use"]["hint"]
+        )
+        mode = items["microphone_use_mode"]
+        self.assertEqual(
+            mode["options"],
+            ["allow_all", "block_all", "blacklist", "whitelist"],
+        )
+        self.assertEqual(
+            mode["labels"],
+            [
+                "其它应用占用时允许唤醒",
+                "其它应用占用时不允许唤醒",
+                "部分应用占用时不允许唤醒",
+                "部分应用占用时允许唤醒",
+            ],
+        )
+        self.assertEqual(mode["default"], "block_all")
+        self.assertIn("四选一", mode["hint"])
+        self.assertEqual(items["microphone_use_whitelist"]["type"], "list")
+        self.assertEqual(items["microphone_use_whitelist"]["default"], [])
+        self.assertEqual(items["microphone_use_blacklist"]["type"], "list")
+        self.assertEqual(items["microphone_use_blacklist"]["default"], [])
+        self.assertIn("whitelist", items["microphone_use_whitelist"]["hint"])
+        self.assertIn("blacklist", items["microphone_use_blacklist"]["hint"])
+        self.assertEqual(items["voiceprint_threshold"]["default"], 0.45)
+        self.assertIn("默认 0.45", items["voiceprint_threshold"]["hint"])
+        self.assertTrue(items["verify_after_wake"]["default"])
+        self.assertIn("5 秒", items["verify_after_wake"]["hint"])
+        routes = items["wake_word_instances"]
+        self.assertEqual(routes["type"], "template_list")
+        self.assertEqual(routes["default"], [])
+        self.assertNotIn("wake_word", items)
+        self.assertIn("没有默认唤醒词", routes["hint"])
+        self.assertIn("instance", routes["templates"]["wake_instance"]["items"])
         self.assertIn("后台常驻", assistant["hint"])
         self.assertIn("后台常驻", items["enabled"]["hint"])
 
@@ -189,6 +226,79 @@ class AudioHelperTests(unittest.TestCase):
         self.assertEqual(run_once(closed_gate), 0)
         closed_gate.set()
         self.assertEqual(run_once(closed_gate), 1)
+
+    def test_audio_capture_pause_closes_recorder_and_can_resume(self) -> None:
+        import threading
+        import time
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from core.audio_io import AudioCapture, CaptureSettings
+
+        class CountingVad:
+            frame_ms = 30
+
+            def accept(self, frame):
+                return SimpleNamespace(started=False, utterance=None)
+
+        lock = threading.Lock()
+        entered = threading.Event()
+        state = {"recorded": 0, "enters": 0, "exits": 0}
+
+        class Recorder:
+            def __enter__(self):
+                with lock:
+                    state["enters"] += 1
+                return self
+
+            def __exit__(self, *args):
+                with lock:
+                    state["exits"] += 1
+                return False
+
+            def record(self, numframes: int) -> np.ndarray:
+                with lock:
+                    state["recorded"] += 1
+                entered.set()
+                time.sleep(0.005)
+                return np.zeros((numframes, 1), dtype=np.float32)
+
+        class Device:
+            name = "fake-output"
+
+            def recorder(self, samplerate=None):
+                return Recorder()
+
+        capture = AudioCapture(
+            settings=CaptureSettings(sample_rate=16000),
+            vad=CountingVad(),
+            loop=SimpleNamespace(call_soon_threadsafe=lambda *a: None),
+            on_speech_start=lambda: None,
+            on_utterance=lambda utterance: None,
+            on_error=lambda exc: None,
+        )
+        with (
+            patch("core.audio_io._import_soundcard", return_value=object()),
+            patch("core.audio_io.resolve_speaker", return_value=Device()),
+            patch(
+                "core.audio_io.resolve_loopback_input",
+                return_value=Device(),
+            ),
+        ):
+            capture.start(timeout=2.0)
+            self.assertTrue(entered.wait(1.0))
+            capture.pause(timeout=2.0)
+            paused_at = state["recorded"]
+            time.sleep(0.05)
+            self.assertEqual(state["recorded"], paused_at)
+            self.assertEqual(state["exits"], state["enters"])
+            entered.clear()
+            capture.start(timeout=2.0)
+            self.assertTrue(entered.wait(1.0))
+            self.assertGreater(state["recorded"], paused_at)
+            self.assertGreaterEqual(state["enters"], 2)
+            capture.stop(timeout=2.0)
+        self.assertEqual(state["exits"], state["enters"])
 
 
 class WindowsHelperTests(unittest.TestCase):

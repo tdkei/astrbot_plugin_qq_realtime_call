@@ -358,6 +358,11 @@ class AudioCapture:
     def start(self, timeout: float = 8.0) -> None:
         if self._started:
             raise RuntimeError("AudioCapture 已启动")
+        if self._thread is not None and self._thread.is_alive():
+            raise RuntimeError("AudioCapture 尚未停止")
+        self._stop = threading.Event()
+        self._ready = threading.Event()
+        self._startup_error = None
         self._started = True
         self._thread = threading.Thread(
             target=self._run,
@@ -367,17 +372,49 @@ class AudioCapture:
         self._thread.start()
         if not self._ready.wait(timeout):
             self._stop.set()
+            self._thread.join(1.0)
+            self._started = False
+            if not self._thread.is_alive():
+                self._thread = None
             raise AudioDeviceError("打开音频回环输入超时")
         if self._startup_error is not None:
+            error = self._startup_error
+            if self._thread is not None:
+                self._thread.join(1.0)
+            if self._thread is not None and not self._thread.is_alive():
+                self._thread = None
+            self._started = False
             raise AudioDeviceError(
-                f"打开音频输入失败：{self._startup_error}"
-            ) from self._startup_error
+                f"打开音频输入失败：{error}"
+            ) from error
 
     def stop(self, timeout: float = 3.0) -> None:
         self._stop.set()
         thread = self._thread
         if thread is not None and thread.is_alive():
             thread.join(timeout)
+        if thread is None or not thread.is_alive():
+            self._thread = None
+            self._started = False
+
+    def pause(self, timeout: float = 3.0) -> None:
+        """Close the capture device until ``start`` is called again.
+
+        Unlike the call-answering gate, this really stops reading samples from
+        the device, so the microphone is not being captured while the assistant
+        is paused for another application.
+        """
+
+        if not self._started:
+            return
+        self._stop.set()
+        thread = self._thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout)
+        if thread is not None and thread.is_alive():
+            raise AudioDeviceError("暂停音频采集超时")
+        self._thread = None
+        self._started = False
 
     def _notify(self, callback: Callable[[Any], None], *args: Any) -> None:
         try:

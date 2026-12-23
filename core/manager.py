@@ -523,6 +523,47 @@ class VoiceCallManager:
                 return snapshot
         return None
 
+    def owner_snapshot_for_instance(
+        self, instance_key: str
+    ) -> OwnerEventSnapshot | None:
+        """Resolve the owner-chat snapshot for one explicitly selected bot."""
+
+        key = _text_key(instance_key)
+        if not key:
+            return None
+        snapshot = self._snapshot_for_instance(key)
+        if snapshot is not None:
+            return snapshot
+        state = self.instances.get(key)
+        candidates = [key]
+        if state is not None:
+            for value in (state.self_id, state.platform_id):
+                text = _text_key(value)
+                if text and text not in candidates:
+                    candidates.append(text)
+        for candidate in candidates:
+            snapshot = self._owner_snapshot_from_platform(candidate)
+            if snapshot is not None:
+                if state is not None:
+                    state.update_snapshot(snapshot)
+                self._owner_snapshots[key] = snapshot
+                return snapshot
+        if state is not None and state.umo and state.platform_id:
+            snapshot = OwnerEventSnapshot(
+                umo=state.umo,
+                platform_id=state.platform_id,
+                platform_name=state.platform_name,
+                session_id=self.owner_qq,
+                self_id=state.self_id,
+                sender_id=self.owner_qq,
+                sender_name=self.owner_qq,
+                message_type="FriendMessage",
+            )
+            state.update_snapshot(snapshot)
+            self._owner_snapshots[key] = snapshot
+            return snapshot
+        return None
+
     def _owner_snapshot_from_platform(self, self_id: str) -> OwnerEventSnapshot | None:
         """Rebuild the owner-chat identity from a connected aiocqhttp bot.
 

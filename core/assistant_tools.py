@@ -24,6 +24,64 @@ MAX_TOOL_RESULT_CHARS = 8000
 MAX_TOOL_ROUNDS = 4
 
 
+def _owner_is_admin(context: Any, owner_qq: str) -> bool:
+    try:
+        getter = getattr(context, "get_config", None)
+        config = getter() if callable(getter) else None
+        admins = getattr(config, "get", lambda key, default=None: default)(
+            "admins_id", []
+        )
+        return str(owner_qq) in {str(item) for item in (admins or [])}
+    except Exception:
+        return False
+
+
+def build_owner_message_event(
+    *,
+    context: Any,
+    snapshot: OwnerEventSnapshot,
+    owner_qq: str,
+) -> Any:
+    """Build a minimal AstrBot owner event for programmatic agent/tool calls."""
+
+    from astrbot.core.message.components import Plain
+    from astrbot.core.platform.astr_message_event import AstrMessageEvent
+    from astrbot.core.platform.astrbot_message import (
+        AstrBotMessage,
+        MessageMember,
+    )
+    from astrbot.core.platform.message_type import MessageType
+    from astrbot.core.platform.platform_metadata import PlatformMetadata
+
+    message = AstrBotMessage()
+    message.type = MessageType.FRIEND_MESSAGE
+    message.self_id = snapshot.self_id or "voice_assistant"
+    message.session_id = snapshot.session_id or owner_qq
+    message.message_id = "voice-assistant-tool"
+    message.sender = MessageMember(
+        user_id=snapshot.sender_id or owner_qq,
+        nickname=snapshot.sender_name or "",
+    )
+    message.message = [Plain(text="")]
+    message.message_str = ""
+    message.raw_message = None
+    platform = PlatformMetadata(
+        name=snapshot.platform_name or "aiocqhttp",
+        description="local voice assistant",
+        id=snapshot.platform_id or "voice_assistant",
+    )
+    event = AstrMessageEvent(
+        "",
+        message,
+        platform,
+        snapshot.session_id or owner_qq,
+    )
+    if _owner_is_admin(context, owner_qq):
+        event.role = "admin"
+    event.is_wake = True
+    return event
+
+
 class AssistantToolDriver:
     """Expose an AstrBot tool set and execute its tools in the owner context."""
 
@@ -48,56 +106,18 @@ class AssistantToolDriver:
         return str(name) in self.names
 
     def _is_admin_owner(self) -> bool:
-        try:
-            getter = getattr(self.context, "get_config", None)
-            config = getter() if callable(getter) else None
-            admins = getattr(config, "get", lambda key, default=None: default)(
-                "admins_id", []
-            )
-            return str(self.owner_qq) in {str(item) for item in (admins or [])}
-        except Exception:
-            return False
+        return _owner_is_admin(self.context, self.owner_qq)
 
     def _build_run_context(self) -> Any:
         from astrbot.core.agent.run_context import ContextWrapper
         from astrbot.core.agent.runtime import AgentPermissions
-        from astrbot.core.message.components import Plain
-        from astrbot.core.platform.astr_message_event import AstrMessageEvent
-        from astrbot.core.platform.astrbot_message import (
-            AstrBotMessage,
-            MessageMember,
-        )
-        from astrbot.core.platform.message_type import MessageType
-        from astrbot.core.platform.platform_metadata import PlatformMetadata
         from types import SimpleNamespace
 
-        snapshot = self.snapshot
-        message = AstrBotMessage()
-        message.type = MessageType.FRIEND_MESSAGE
-        message.self_id = snapshot.self_id or "voice_assistant"
-        message.session_id = snapshot.session_id or self.owner_qq
-        message.message_id = "voice-assistant-tool"
-        message.sender = MessageMember(
-            user_id=snapshot.sender_id or self.owner_qq,
-            nickname=snapshot.sender_name or "",
+        event = build_owner_message_event(
+            context=self.context,
+            snapshot=self.snapshot,
+            owner_qq=self.owner_qq,
         )
-        message.message = [Plain(text="")]
-        message.message_str = ""
-        message.raw_message = None
-        platform = PlatformMetadata(
-            name=snapshot.platform_name or "aiocqhttp",
-            description="local voice assistant",
-            id=snapshot.platform_id or "voice_assistant",
-        )
-        event = AstrMessageEvent(
-            "",
-            message,
-            platform,
-            snapshot.session_id or self.owner_qq,
-        )
-        if self._is_admin_owner():
-            event.role = "admin"
-        event.is_wake = True
         agent_context = SimpleNamespace(
             context=self.context,
             event=event,

@@ -7,4 +7,6 @@ soundcard>=0.4.2; sys_platform == "win32"
 webrtcvad-wheels>=2.0.14; sys_platform == "win32"
 pywin32>=306; sys_platform == "win32"
 uiautomation>=2.0.18; sys_platform == "win32"
+pycaw>=20251023; sys_platform == "win32"
+pypinyin>=0.51
 sherpa-onnx>=1.13.8,<2; sys_platform == "win32"
